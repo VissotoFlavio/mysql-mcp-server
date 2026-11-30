@@ -1,7 +1,7 @@
 import type { ExecuteValues } from 'mysql2';
 import mysql, { type Pool, type PoolConnection, type PoolOptions, type QueryResult, type QueryValues } from 'mysql2/promise';
 
-import { isProtectedDropSchema, loadConnectionConfig, type ConnectionConfig, type Environment, type ReadFile } from '../config.js';
+import { loadConnectionConfig, type ConnectionConfig, type Environment, type ReadFile } from '../config.js';
 import { normalizeAlterTableAddColumnInput, type AlterTableAddColumnInput } from '../tools/alter-table-add-column-input.js';
 import { normalizeAlterTableAddForeignKeyInput, type AlterTableAddForeignKeyInput } from '../tools/alter-table-add-foreign-key-input.js';
 import { normalizeAlterTableDropColumnInput, type AlterTableDropColumnInput } from '../tools/alter-table-drop-column-input.js';
@@ -53,7 +53,7 @@ import {
   type UpdateDmlBuilderInput,
 } from './dml-builder.js';
 import { sanitizeDmlDriverCode } from './dml-error-codes.js';
-import { consumeDropSchemaMetadataAttestation, validateDropSchemaMetadata, verifyDropSchemaMetadata } from './metadata.js';
+import { validateDropSchemaMetadata, verifyDropSchemaMetadata } from './metadata.js';
 import {
   assertAlterTableAddColumnSql,
   assertAlterTableAddForeignKeySql,
@@ -95,34 +95,6 @@ export class QueryTimeoutError extends ConnectionError {
   constructor(submitted = false) {
     super('MySQL query timed out.', submitted);
     this.name = 'QueryTimeoutError';
-  }
-}
-
-export class DmlDisabledError extends ConnectionError {
-  readonly code = 'MYSQL_DML_DISABLED';
-
-  constructor() {
-    super('DML execution is disabled.');
-    this.name = 'DmlDisabledError';
-  }
-}
-
-export class DdlDisabledError extends ConnectionError {
-  readonly code = 'MYSQL_DDL_DISABLED';
-
-  constructor() {
-    super('DDL execution is disabled.');
-    this.name = 'DdlDisabledError';
-  }
-}
-
-/** @internal Enforces the DROP SCHEMA policy before a driver connection or statement can be reached. */
-export class DropSchemaPolicyError extends ConnectionError {
-  readonly code = 'MYSQL_DDL_SCHEMA_NOT_ALLOWED';
-
-  constructor(message = 'The DROP SCHEMA request is not approved by policy.') {
-    super(message);
-    this.name = 'DropSchemaPolicyError';
   }
 }
 
@@ -510,7 +482,6 @@ export interface DdlConnectionLayer {
 }
 
 export interface ConnectionLayer {
-  readonly metadataAttestationScope?: object;
   readonly queryTimeoutMs: number;
   queryOptions(): Readonly<{ timeout: number }>;
   query<T extends QueryResult>(
@@ -522,18 +493,6 @@ export interface ConnectionLayer {
 }
 
 export interface ConnectionLayerBundle extends ConnectionLayer {
-  readonly dmlEnabled: boolean;
-  readonly ddlEnabled: boolean;
-  readonly createSchemaEnabled: boolean;
-  readonly dropSchemaEnabled: boolean;
-  readonly dropSchemaAllowlist: readonly string[];
-  readonly dropViewMetadataComplete: boolean;
-  readonly dropColumnEnabled: boolean;
-  readonly dropColumnMetadataComplete: boolean;
-  readonly dropTableEnabled: boolean;
-  readonly dropTableMetadataComplete: boolean;
-  readonly truncateTableEnabled: boolean;
-  readonly truncateTableMetadataComplete: boolean;
   readonly dml: DmlConnectionLayer;
   readonly ddl: DdlConnectionLayer;
 }
@@ -694,7 +653,6 @@ export function createDropSchemaStatement(input: DropSchemaInput): DropSchemaSta
   let normalized: DropSchemaInput;
   try {
     normalized = normalizeDropSchemaInput(input);
-    if (normalized.confirmation === undefined) throw new DdlPolicyError();
     sql = buildDropSchemaStatement(normalized).sql;
   } catch (error) {
     if (safeInstanceOf(error, DdlPolicyError)) throw error;
@@ -1019,10 +977,8 @@ export function createConnectionLayer({
 }> = {}): ConnectionLayerBundle {
   const config = loadConnectionConfig(environment, { readFile });
   const pool = createPool(config, driver);
-  const metadataAttestationScope = Object.freeze({});
   const queryOptions = Object.freeze({ timeout: config.queryTimeoutMs });
   const metadataConnection = (exclusive: PoolConnection | undefined): ConnectionLayer => ({
-    metadataAttestationScope,
     query: (options, values) => (exclusive === undefined ? pool.query(options, values) : exclusive.query(options, values)),
     queryOptions: () => queryOptions,
     queryTimeoutMs: config.queryTimeoutMs,
@@ -1033,10 +989,6 @@ export function createConnectionLayer({
   });
 
   const executeDmlInternal = async <T extends QueryResult>(statement: DmlStatement): Promise<[T, import('mysql2').FieldPacket[], string]> => {
-    if (!config.dmlEnabled) {
-      throw new DmlDisabledError();
-    }
-
     let statementData: DmlStatementData | undefined;
     try {
       if (typeof statement !== 'object' || statement === null || !dmlStatementRegistry.has(statement)) {
@@ -1142,26 +1094,7 @@ export function createConnectionLayer({
     let submitted = false;
     let exclusiveConnection: PoolConnection | undefined;
     try {
-      if (!config.ddlEnabled) throw new DdlDisabledError();
-      if (expected === 'create_schema' && !config.createSchemaEnabled) throw new DdlDisabledError();
-      if (expected === 'alter_table_drop_column' && !config.dropColumnEnabled) throw new DdlDisabledError();
-      if (expected === 'alter_table_drop_column' && !config.dropColumnMetadataComplete) throw new DdlDisabledError();
-      if (expected === 'drop_table' && !config.dropTableEnabled) throw new DdlDisabledError();
-      if (expected === 'drop_table' && !config.dropTableMetadataComplete) throw new DdlDisabledError();
-      if (expected === 'drop_schema' && !config.dropSchemaEnabled) throw new DdlDisabledError();
-      if (expected === 'truncate_table' && !config.truncateTableEnabled) throw new DdlDisabledError();
-      if (expected === 'truncate_table' && !config.truncateTableMetadataComplete) throw new DdlDisabledError();
       if (statementData === undefined || statementData.operation !== expected) throw new DdlPolicyError();
-      if (expected === 'drop_schema') {
-        const schema = (statementData as Extract<DdlStatementData, { operation: 'drop_schema' }>).input.schema;
-        const normalizedSchema = schema.toLowerCase();
-        if (
-          !config.dropSchemaAllowlist.includes(schema) ||
-          normalizedSchema === config.database.toLowerCase() ||
-          isProtectedDropSchema(normalizedSchema)
-        )
-          throw new DropSchemaPolicyError();
-      }
       if (statementData.operation === 'create_schema') assertCreateSchemaSql(statementData.sql);
       else if (statementData.operation === 'create_table') assertCreateTableSql(statementData.sql);
       else if (statementData.operation === 'create_view') assertCreateViewSql(statementData.sql);
@@ -1192,8 +1125,7 @@ export function createConnectionLayer({
         }
         if (expected === 'drop_schema') {
           const dropSchemaInput = (statementData as Extract<DdlStatementData, { operation: 'drop_schema' }>).input;
-          const validated = await validateDropSchemaMetadata(metadataLayer, dropSchemaInput);
-          consumeDropSchemaMetadataAttestation(metadataLayer, dropSchemaInput.schema, validated.metadataRevision);
+          await validateDropSchemaMetadata(metadataLayer, dropSchemaInput);
         } else if (preflight !== undefined) {
           await preflight(metadataLayer);
         }
@@ -1204,7 +1136,7 @@ export function createConnectionLayer({
       const normalizedResult = normalizeCreateTableResult(result, expected === 'create_schema' || expected === 'drop_schema' ? 1 : 0);
       if (expected === 'drop_schema') {
         const dropSchemaInput = (statementData as Extract<DdlStatementData, { operation: 'drop_schema' }>).input;
-        if (metadataLayer === undefined) throw new DropSchemaPolicyError('DROP SCHEMA metadata verification is unavailable.');
+        if (metadataLayer === undefined) throw new DdlResultError();
         await verifyDropSchemaMetadata(metadataLayer, dropSchemaInput.schema);
       } else if (verify !== undefined) {
         await verify();
@@ -1218,8 +1150,6 @@ export function createConnectionLayer({
       else if (
         safeInstanceOf(error, DdlResultError) ||
         safeInstanceOf(error, DdlPolicyError) ||
-        safeInstanceOf(error, DdlDisabledError) ||
-        safeInstanceOf(error, DropSchemaPolicyError) ||
         safeInstanceOf(error, DdlDriverError) ||
         (error instanceof Error && error.name === 'DropTableMetadataError') ||
         (error instanceof Error && error.name === 'DropSchemaMetadataError') ||
@@ -1336,19 +1266,6 @@ export function createConnectionLayer({
   });
 
   return Object.freeze({
-    metadataAttestationScope,
-    dmlEnabled: config.dmlEnabled,
-    ddlEnabled: config.ddlEnabled,
-    createSchemaEnabled: config.createSchemaEnabled,
-    dropSchemaEnabled: config.dropSchemaEnabled,
-    dropSchemaAllowlist: config.dropSchemaAllowlist,
-    dropViewMetadataComplete: config.dropViewMetadataComplete,
-    dropColumnEnabled: config.dropColumnEnabled,
-    dropColumnMetadataComplete: config.dropColumnMetadataComplete,
-    dropTableEnabled: config.dropTableEnabled,
-    dropTableMetadataComplete: config.dropTableMetadataComplete,
-    truncateTableEnabled: config.truncateTableEnabled,
-    truncateTableMetadataComplete: config.truncateTableMetadataComplete,
     queryTimeoutMs: config.queryTimeoutMs,
     queryOptions: () => queryOptions,
     async query<T extends QueryResult>(

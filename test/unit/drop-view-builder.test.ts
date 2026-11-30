@@ -6,9 +6,7 @@ import { assertDropViewSql } from '../../src/db/sql-policy.js';
 import { normalizeDropViewInput } from '../../src/tools/drop-view-input.js';
 
 test('renders only the canonical single-target DROP VIEW statement', () => {
-  const statement = buildDropViewStatement(
-    normalizeDropViewInput({ schema: 'app', view: 'account_labels', reason: 'Remove it.', confirmation: 'DROP_VIEW' }),
-  );
+  const statement = buildDropViewStatement(normalizeDropViewInput({ schema: 'app', view: 'account_labels', reason: 'Remove it.' }));
   assert.equal(statement.sql, 'DROP VIEW `app`.`account_labels`');
   assert.doesNotThrow(() => assertDropViewSql(statement.sql));
   for (const sql of [

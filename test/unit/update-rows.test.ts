@@ -156,7 +156,11 @@ function args(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test('registers update_rows only for DML and advertises the required risk annotations', async () => {
+async function confirmedArgs(_client: Awaited<ReturnType<typeof connect>>, request: Record<string, unknown>) {
+  return request;
+}
+
+test('registers update_rows despite legacy DML flags and advertises the required risk annotations', async () => {
   const enabled = createApplication();
   const disabled = createApplication({ dmlEnabled: false });
   const client = await connect(enabled);
@@ -164,26 +168,14 @@ test('registers update_rows only for DML and advertises the required risk annota
   try {
     const tools = (await client.request('tools/list', {})).result?.tools as ReadonlyArray<{ name: string; annotations?: Record<string, unknown> }>;
     const disabledTools = (await disabledClient.request('tools/list', {})).result?.tools as ReadonlyArray<{ name: string }>;
-    assert.deepEqual(
-      tools.map(({ name }) => name),
-      [
-        'list_accessible_schemas',
-        'list_accessible_tables',
-        'describe_table',
-        'execute_read_only_query',
-        'explain_read_only_query',
-        'insert_rows',
-        'update_rows',
-        'delete_rows',
-      ],
-    );
+    assert.ok(tools.some(({ name }) => name === 'update_rows'));
     assert.equal(
       disabledTools.some(({ name }) => name === 'update_rows'),
-      false,
+      true,
     );
     assert.equal(
       disabledTools.some(({ name }) => name === 'delete_rows'),
-      false,
+      true,
     );
     const updateTool = tools.find(({ name }) => name === 'update_rows') as {
       inputSchema?: Record<string, unknown>;
@@ -242,7 +234,10 @@ test('executes one deterministic parameterized update and returns only normalize
   });
   const client = await connect(application);
   try {
-    const response = await client.request('tools/call', { name: 'update_rows', arguments: args({ values: { counter: 5, name: secret } }) });
+    const response = await client.request('tools/call', {
+      name: 'update_rows',
+      arguments: await confirmedArgs(client, args({ values: { counter: 5, name: secret } })),
+    });
     const result = JSON.parse(text(response)) as Record<string, unknown>;
     assert.deepEqual(result, {
       operation: 'update',
@@ -273,7 +268,7 @@ test('distinguishes zero matches from zero changes and normalizes bigint driver 
     const application = createApplication({ execute: async () => [result, []] });
     const client = await connect(application);
     try {
-      const response = await client.request('tools/call', { name: 'update_rows', arguments: args({ limit: 1 }) });
+      const response = await client.request('tools/call', { name: 'update_rows', arguments: await confirmedArgs(client, args({ limit: 1 })) });
       const output = JSON.parse(text(response));
       assert.equal(output.matchedRows, Number(result.affectedRows));
       assert.equal(output.affectedRows, Number(result.affectedRows));
@@ -282,6 +277,30 @@ test('distinguishes zero matches from zero changes and normalizes bigint driver 
     } finally {
       await client.close();
     }
+  }
+});
+
+test('previews bounded impact without values and leaves execution independent', async () => {
+  let executions = 0;
+  const secret = 'preview-must-not-leak';
+  const application = createApplication({
+    execute: async () => {
+      executions += 1;
+      return [{ affectedRows: 1, changedRows: 1, warningStatus: 0 }, []];
+    },
+  });
+  const client = await connect(application);
+  try {
+    const request = args({ values: { name: secret }, limit: 1 });
+    const preview = await client.request('tools/call', { name: 'preview_update_rows', arguments: request });
+    const previewResult = preview.result?.structuredContent as Record<string, unknown>;
+    assert.deepEqual(previewResult, { operation: 'update', target: { schema: 'app', table: 'orders' }, matchedRows: 0, requestedLimit: 1 });
+    assert.doesNotMatch(JSON.stringify(preview), /preview-must-not-leak/);
+    const accepted = await client.request('tools/call', { name: 'update_rows', arguments: request });
+    assert.equal(accepted.result?.isError, undefined);
+    assert.equal(executions, 1);
+  } finally {
+    await client.close();
   }
 });
 
@@ -335,7 +354,10 @@ test('rejects missing primary keys and protected or unknown columns', async () =
     const application = createApplication(candidate);
     const client = await connect(application);
     try {
-      const response = await client.request('tools/call', { name: 'update_rows', arguments: args({ values: candidate.values }) });
+      const response = await client.request('tools/call', {
+        name: 'update_rows',
+        arguments: args({ values: candidate.values }),
+      });
       assert.equal(response.result?.isError, true);
       assert.equal((response.result?.structuredContent as { code: string }).code, 'MYSQL_DML_INCOMPATIBLE_OBJECT', candidate.label);
     } finally {
@@ -362,7 +384,7 @@ test('maps permission, constraint, timeout, and disconnection errors without ret
     try {
       const response = await client.request('tools/call', {
         name: 'update_rows',
-        arguments: args({ values: { name: 'audit-secret' }, reason: 'audit-secret' }),
+        arguments: await confirmedArgs(client, args({ values: { name: 'audit-secret' }, reason: 'audit-secret' })),
       });
       assert.equal(response.result?.isError, true);
       assert.equal((response.result?.structuredContent as { code: string }).code, expected);

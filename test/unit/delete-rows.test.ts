@@ -121,6 +121,10 @@ function text(response: Response) {
   return ((response.result?.content as ReadonlyArray<{ readonly text: string }>)[0] ?? { text: '' }).text;
 }
 
+async function confirmedArgs(_client: Awaited<ReturnType<typeof connect>>, request: Record<string, unknown>) {
+  return request;
+}
+
 test('executes one deterministic bounded delete and returns only metadata', async () => {
   let receivedOptions: unknown;
   let receivedValues: unknown;
@@ -135,7 +139,7 @@ test('executes one deterministic bounded delete and returns only metadata', asyn
   });
   const client = await connect(application);
   try {
-    const response = await client.request('tools/call', { name: 'delete_rows', arguments: args() });
+    const response = await client.request('tools/call', { name: 'delete_rows', arguments: await confirmedArgs(client, args()) });
     const result = JSON.parse(text(response));
     assert.deepEqual(result, {
       operation: 'delete',
@@ -196,7 +200,7 @@ test('sanitizes permission denial and does not retry timeout or leak filter valu
     try {
       const response = await client.request('tools/call', {
         name: 'delete_rows',
-        arguments: args({ filters: [{ column: 'name', operator: 'eq', value: 'secret-filter' }] }),
+        arguments: await confirmedArgs(client, args({ filters: [{ column: 'name', operator: 'eq', value: 'secret-filter' }] })),
       });
       assert.equal(response.result?.isError, true);
       assert.equal((response.result?.structuredContent as { code: string }).code, expected);

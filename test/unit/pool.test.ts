@@ -8,7 +8,6 @@ import {
   ConnectionError,
   createAuditedDmlStatement,
   createConnectionLayer,
-  DmlDisabledError,
   type ConnectionLayer,
   wasDmlSubmitted,
   verifyConnection,
@@ -62,13 +61,11 @@ test('creates a bounded pool with secure driver options', async () => {
   assert.equal(suppliedOptions?.supportBigNumbers, true);
   assert.equal(suppliedOptions?.bigNumberStrings, true);
   assert.equal(suppliedOptions?.ssl, undefined);
-  assert.equal(layer.dmlEnabled, false);
-  assert.equal(layer.ddlEnabled, false);
 
   await layer.close();
 });
 
-test('exposes the DDL opt-in state without changing pool capabilities', async () => {
+test('ignores legacy DDL opt-in state without changing pool capabilities', async () => {
   const layer = createConnectionLayer({
     environment: validEnvironment({ MYSQL_DDL_ENABLED: 'true' }),
     driver: {
@@ -82,9 +79,6 @@ test('exposes the DDL opt-in state without changing pool capabilities', async ()
       },
     },
   });
-
-  assert.equal(layer.ddlEnabled, true);
-  assert.equal(layer.dmlEnabled, false);
 
   await layer.close();
 });
@@ -500,7 +494,7 @@ test('redacts driver query errors', async () => {
   );
 });
 
-test('rejects DML when the opt-in is unset or explicitly false', async () => {
+test('rejects forged DML statements even when legacy opt-in variables are false', async () => {
   for (const environment of [validEnvironment(), validEnvironment({ MYSQL_DML_ENABLED: 'false' })]) {
     let executeCalls = 0;
     const layer = createConnectionLayer({
@@ -534,9 +528,7 @@ test('rejects DML when the opt-in is unset or explicitly false', async () => {
           ) as never,
         ),
       (error: unknown) => {
-        assert(error instanceof DmlDisabledError);
-        assert.equal(error.code, 'MYSQL_DML_DISABLED');
-        assert.equal(error.message, 'DML execution is disabled.');
+        assert(error instanceof DmlPolicyError);
         return true;
       },
     );

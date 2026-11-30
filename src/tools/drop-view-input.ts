@@ -7,7 +7,6 @@ import {
 } from './create-table-input.js';
 import { snapshotDdlInput } from './ddl-input-snapshot.js';
 
-export const DROP_VIEW_CONFIRMATION = 'DROP_VIEW';
 export const MAX_DROP_VIEW_IDENTIFIER_LENGTH = MAX_CREATE_TABLE_IDENTIFIER_LENGTH;
 export const MAX_DROP_VIEW_REASON_LENGTH = MAX_CREATE_TABLE_REASON_LENGTH;
 export const MAX_DROP_VIEW_PAYLOAD_BYTES = MAX_CREATE_TABLE_PAYLOAD_BYTES;
@@ -20,12 +19,10 @@ export type DropViewInput = Readonly<{
   schema: string;
   view: string;
   reason: string;
-  confirmation: typeof DROP_VIEW_CONFIRMATION;
 }>;
 
 export type DropViewValidationCode =
   | 'additional_property'
-  | 'confirmation_required'
   | 'control_character'
   | 'invalid_identifier'
   | 'invalid_payload'
@@ -38,7 +35,6 @@ export type DropViewValidationCode =
 
 const SAFE_MESSAGES: Readonly<Record<DropViewValidationCode, string>> = {
   additional_property: 'Additional properties are not accepted.',
-  confirmation_required: 'The exact DROP_VIEW confirmation is required.',
   control_character: 'Control characters are not accepted here.',
   invalid_identifier: 'Identifiers must be unquoted names.',
   invalid_payload: 'The payload must be a safe JSON value.',
@@ -109,16 +105,14 @@ function payloadSnapshot(value: unknown): unknown {
 export function normalizeDropViewInput(value: unknown): DropViewInput {
   const payload = payloadSnapshot(value);
   if (!isRecord(payload)) fail('invalid_type', 'input');
-  const required = ['schema', 'view', 'reason', 'confirmation'];
+  const required = ['schema', 'view', 'reason'];
   if (Reflect.ownKeys(payload).some((key) => typeof key !== 'string' || !required.includes(key))) fail('additional_property', 'input');
   const missing = required.find((key) => !Object.hasOwn(payload, key));
   if (missing !== undefined) fail('missing_property', `input.${missing}`);
-  if (payload.confirmation !== DROP_VIEW_CONFIRMATION) fail('confirmation_required', 'input.confirmation');
   return Object.freeze({
     schema: identifier(payload.schema, 'input.schema'),
     view: identifier(payload.view, 'input.view'),
     reason: reason(payload.reason),
-    confirmation: DROP_VIEW_CONFIRMATION,
   });
 }
 
@@ -134,7 +128,7 @@ export function dropViewInputJsonSchema(): Record<string, unknown> {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     type: 'object',
     additionalProperties: false,
-    required: ['schema', 'view', 'reason', 'confirmation'],
+    required: ['schema', 'view', 'reason'],
     properties: {
       schema: identifier,
       view: identifier,
@@ -144,7 +138,6 @@ export function dropViewInputJsonSchema(): Record<string, unknown> {
         maxLength: MAX_DROP_VIEW_REASON_LENGTH,
         pattern: `^(?=.*\\S)${DROP_VIEW_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN.slice(1)}`,
       },
-      confirmation: { const: DROP_VIEW_CONFIRMATION },
     },
   };
 }

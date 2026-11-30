@@ -71,18 +71,33 @@ function isTableDescriptionResult(value: unknown): value is TableDescriptionResu
 
   const result = value as Record<string, unknown>;
   return (
-    Object.keys(result).length === 3 &&
-    typeof result.metadataRevision === 'string' &&
-    /^[0-9a-f]{64}$/u.test(result.metadataRevision) &&
+    Object.keys(result).length === 2 &&
     hasExactStringProperties(result.table, ['schemaName', 'tableName', 'tableType']) &&
     Array.isArray(result.columns) &&
     result.columns.every(
       (column) =>
-        hasExactProperties(column, ['columnName', 'dataType', 'isNullable', 'columnKey']) &&
+        hasExactProperties(column, [
+          'columnName',
+          'dataType',
+          'isNullable',
+          'columnKey',
+          'columnType',
+          'characterSet',
+          'collation',
+          'isGenerated',
+          'isAutoIncrement',
+          'hasNonNullDefault',
+        ]) &&
         typeof column.columnName === 'string' &&
         typeof column.dataType === 'string' &&
         typeof column.isNullable === 'boolean' &&
-        typeof column.columnKey === 'string',
+        typeof column.columnKey === 'string' &&
+        typeof column.columnType === 'string' &&
+        (typeof column.characterSet === 'string' || column.characterSet === null) &&
+        (typeof column.collation === 'string' || column.collation === null) &&
+        typeof column.isGenerated === 'boolean' &&
+        typeof column.isAutoIncrement === 'boolean' &&
+        typeof column.hasNonNullDefault === 'boolean',
     )
   );
 }
@@ -116,9 +131,8 @@ function tableDescriptionOutputJsonSchema(): Record<string, unknown> {
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['table', 'columns', 'metadataRevision'],
+    required: ['table', 'columns'],
     properties: {
-      metadataRevision: { type: 'string', pattern: '^[0-9a-f]{64}$' },
       table: {
         type: 'object',
         additionalProperties: false,
@@ -135,12 +149,29 @@ function tableDescriptionOutputJsonSchema(): Record<string, unknown> {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['columnName', 'dataType', 'isNullable', 'columnKey'],
+          required: [
+            'columnName',
+            'dataType',
+            'isNullable',
+            'columnKey',
+            'columnType',
+            'characterSet',
+            'collation',
+            'isGenerated',
+            'isAutoIncrement',
+            'hasNonNullDefault',
+          ],
           properties: {
             columnName: { type: 'string' },
             dataType: { type: 'string' },
             isNullable: { type: 'boolean' },
             columnKey: { type: 'string' },
+            columnType: { type: 'string' },
+            characterSet: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            collation: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            isGenerated: { type: 'boolean' },
+            isAutoIncrement: { type: 'boolean' },
+            hasNonNullDefault: { type: 'boolean' },
           },
         },
       },
@@ -174,7 +205,7 @@ export function registerDescribeTableTool(server: McpServer, mysql: ConnectionLa
     },
     async ({ schema, table }) => {
       try {
-        const description = await describeAccessibleTable(mysql, schema, table, true);
+        const description = await describeAccessibleTable(mysql, schema, table);
         if (description === undefined) {
           return errorResult('The requested table or view was not found or is not accessible. Verify the identifiers and configured permissions.');
         }

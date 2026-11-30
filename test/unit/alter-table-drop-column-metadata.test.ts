@@ -9,7 +9,7 @@ import {
 } from '../../src/db/metadata.js';
 import type { ConnectionLayer } from '../../src/db/pool.js';
 
-const input = { schema: 'app', table: 'orders', column: 'obsolete_label', reason: 'Remove it.', confirmation: 'DROP_COLUMN' as const };
+const input = { schema: 'app', table: 'orders', column: 'obsolete_label', reason: 'Remove it.' };
 const columns = [
   { schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE', columnName: 'id', ordinalPosition: 1, extra: '', generationExpression: null },
   {

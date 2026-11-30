@@ -38,7 +38,6 @@ test('publishes a sanitized create_schema result-or-safe-error schema', () => {
   assert.deepEqual((schema.anyOf[0].properties as Record<string, unknown>).operation, { const: 'create_schema' });
   assert.deepEqual((schema.anyOf[1].properties as Record<string, Record<string, unknown>>).code.enum, [
     'MYSQL_DDL_INVALID_ARGUMENT',
-    'MYSQL_DDL_DISABLED',
     'MYSQL_DDL_FAILED',
     'MYSQL_DDL_OUTCOME_UNKNOWN',
     'MYSQL_DDL_PERMISSION_DENIED',

@@ -34,9 +34,9 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
   return { request };
 }
 
-const input = { schema: 'app', table: 'orders', column: 'obsolete_label', reason: 'Remove the obsolete label.', confirmation: 'DROP_COLUMN' };
+const input = { schema: 'app', table: 'orders', column: 'obsolete_label', reason: 'Remove the obsolete label.' };
 
-test('advertises only with both DDL opt-ins, executes once, verifies, and sanitizes the result', async () => {
+test('executes directly, verifies, and sanitizes the result', async () => {
   let targetPresent = true;
   let executeCalls = 0;
   const application = createMcpApplication({
@@ -116,7 +116,7 @@ test('advertises only with both DDL opt-ins, executes once, verifies, and saniti
   }
 });
 
-test('does not advertise the operation when either opt-in is absent', async () => {
+test('advertises the operation despite legacy opt-in values', async () => {
   for (const environment of [
     validEnvironment({ MYSQL_DDL_ENABLED: 'true' }),
     validEnvironment({ MYSQL_DDL_ENABLED: 'false', MYSQL_DDL_DROP_COLUMN_ENABLED: 'true' }),
@@ -141,7 +141,7 @@ test('does not advertise the operation when either opt-in is absent', async () =
     const client = await connect(application);
     try {
       const listed = (await client.request('tools/list', {})).result?.tools as readonly { name: string }[];
-      assert.ok(!listed.some(({ name }) => name === 'alter_table_drop_column'));
+      assert.ok(listed.some(({ name }) => name === 'alter_table_drop_column'));
       assert.equal(executeCalls, 0);
     } finally {
       await application.close();

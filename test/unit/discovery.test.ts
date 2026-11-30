@@ -94,7 +94,7 @@ test('lists no schemas when information_schema reports none', async () => {
 
   try {
     const response = await client.request('tools/call', { name: 'list_accessible_schemas', arguments: {} });
-    assert.deepEqual(JSON.parse(toolText(response)), { metadata: [] });
+    assert.deepEqual(JSON.parse(toolText(response)), { metadata: [], nextCursor: null });
   } finally {
     await client.close();
   }
@@ -115,10 +115,11 @@ test('returns only mocked accessible schema metadata in deterministic bounded qu
     const described = JSON.parse(toolText(response)) as Record<string, unknown>;
     assert.deepEqual(described, {
       metadata: [{ schemaName: 'app' }, { schemaName: 'reporting' }],
+      nextCursor: null,
     });
     assert.match((queryOptions as { sql: string }).sql, /ORDER BY SCHEMA_NAME ASC/);
     assert.equal((queryOptions as { timeout: number }).timeout, 30_000);
-    assert.deepEqual(values, [100]);
+    assert.deepEqual(values, [101]);
   } finally {
     await client.close();
   }
@@ -166,11 +167,12 @@ test('filters accessible tables by schema with parameterized and bounded metadat
         { schemaName: 'app', tableName: 'accounts', tableType: 'BASE TABLE' },
         { schemaName: 'app', tableName: 'events', tableType: 'BASE TABLE' },
       ],
+      nextCursor: null,
     });
     assert.match((queryOptions as { sql: string }).sql, /WHERE TABLE_SCHEMA = \?/);
     assert.match((queryOptions as { sql: string }).sql, /ORDER BY TABLE_SCHEMA ASC, TABLE_NAME ASC/);
     assert.equal((queryOptions as { timeout: number }).timeout, 30_000);
-    assert.deepEqual(values, ['app', 100]);
+    assert.deepEqual(values, ['app', 101]);
   } finally {
     await client.close();
   }
@@ -267,12 +269,32 @@ test('describes a visible table with parameterized bounded column metadata', asy
     assert.deepEqual(described, {
       table: { schemaName: 'app', tableName: 'accounts', tableType: 'BASE TABLE' },
       columns: [
-        { columnName: 'id', dataType: 'bigint', isNullable: false, columnKey: 'PRI' },
-        { columnName: 'status', dataType: 'varchar', isNullable: true, columnKey: '' },
+        {
+          columnName: 'id',
+          dataType: 'bigint',
+          isNullable: false,
+          columnKey: 'PRI',
+          columnType: 'bigint',
+          characterSet: null,
+          collation: null,
+          isGenerated: false,
+          isAutoIncrement: false,
+          hasNonNullDefault: false,
+        },
+        {
+          columnName: 'status',
+          dataType: 'varchar',
+          isNullable: true,
+          columnKey: '',
+          columnType: 'varchar',
+          characterSet: null,
+          collation: null,
+          isGenerated: false,
+          isAutoIncrement: false,
+          hasNonNullDefault: false,
+        },
       ],
-      metadataRevision: described.metadataRevision,
     });
-    assert.match(described.metadataRevision as string, /^[0-9a-f]{64}$/u);
     assert.match((queryOptions as { sql: string }).sql, /FROM information_schema\.TABLES AS tables/);
     assert.match((queryOptions as { sql: string }).sql, /INNER JOIN information_schema\.COLUMNS AS columns/);
     assert.match((queryOptions as { sql: string }).sql, /WHERE tables\.TABLE_SCHEMA = \?/);
@@ -285,7 +307,7 @@ test('describes a visible table with parameterized bounded column metadata', asy
   }
 });
 
-test('omits default metadata rather than conflating DEFAULT NULL with no default', async () => {
+test('reports only non-null default presence without returning a default value', async () => {
   let queryOptions: unknown;
   const application = createApplication(async (options) => {
     queryOptions = options;
@@ -311,8 +333,8 @@ test('omits default metadata rather than conflating DEFAULT NULL with no default
       arguments: { schema: 'app', table: 'nullable_defaults' },
     });
     const description = JSON.parse(toolText(response));
-    assert.doesNotMatch((queryOptions as { sql: string }).sql, /COLUMN_DEFAULT/);
-    assert.equal('hasDefault' in description.columns[0], false);
+    assert.match((queryOptions as { sql: string }).sql, /COLUMN_DEFAULT/);
+    assert.equal(description.columns[0].hasNonNullDefault, false);
   } finally {
     await client.close();
   }
@@ -427,6 +449,248 @@ test('caps described column metadata when a driver returns more rows than the SQ
   }
 });
 
+test('inspects bounded secondary indexes and inbound or outbound foreign-key relationships', async () => {
+  const calls: Array<Readonly<{ sql: string; values: unknown }>> = [];
+  const application = createApplication(async (options, values) => {
+    const sql = (options as { sql: string }).sql;
+    calls.push({ sql, values });
+    if (sql.includes('FROM information_schema.TABLES')) {
+      return [[{ schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' }]];
+    }
+    if (sql.includes('FROM information_schema.STATISTICS')) {
+      return [
+        [
+          {
+            indexName: 'idx_orders_created',
+            nonUnique: 1,
+            sequenceInIndex: 1,
+            columnName: 'created_at',
+            subPart: null,
+            collation: 'A',
+            indexType: 'BTREE',
+            isVisible: 'YES',
+          },
+          {
+            indexName: 'idx_orders_account_region',
+            nonUnique: 0,
+            sequenceInIndex: 1,
+            columnName: 'account_id',
+            subPart: null,
+            collation: 'A',
+            indexType: 'BTREE',
+            isVisible: 'YES',
+          },
+          {
+            indexName: 'idx_orders_account_region',
+            nonUnique: 0,
+            sequenceInIndex: 2,
+            columnName: 'region',
+            subPart: 8,
+            collation: 'D',
+            indexType: 'BTREE',
+            isVisible: 'YES',
+          },
+        ],
+      ];
+    }
+    if (sql.includes('FROM information_schema.KEY_COLUMN_USAGE')) {
+      return [
+        [
+          {
+            constraintName: 'fk_orders_account',
+            sourceSchemaName: 'app',
+            sourceTableName: 'orders',
+            sourceColumnName: 'account_id',
+            targetSchemaName: 'app',
+            targetTableName: 'accounts',
+            targetColumnName: 'id',
+            ordinalPosition: 1,
+            updateRule: 'NO ACTION',
+            deleteRule: 'CASCADE',
+          },
+          {
+            constraintName: 'fk_order_items_order',
+            sourceSchemaName: 'app',
+            sourceTableName: 'order_items',
+            sourceColumnName: 'order_id',
+            targetSchemaName: 'app',
+            targetTableName: 'orders',
+            targetColumnName: 'id',
+            ordinalPosition: 1,
+            updateRule: 'RESTRICT',
+            deleteRule: 'RESTRICT',
+          },
+        ],
+      ];
+    }
+    throw new Error('unexpected metadata query');
+  });
+  const client = await connect(application);
+
+  try {
+    const response = await client.request('tools/call', {
+      name: 'inspect_table_relations',
+      arguments: { schema: 'app', table: 'orders' },
+    });
+    assert.equal(response.result?.isError, undefined);
+    assert.deepEqual(JSON.parse(toolText(response)), {
+      table: { schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' },
+      secondaryIndexes: [
+        {
+          name: 'idx_orders_created',
+          unique: false,
+          type: 'BTREE',
+          visible: true,
+          columns: [{ columnName: 'created_at', isExpression: false, prefixLength: null, sortDirection: 'ASC' }],
+        },
+        {
+          name: 'idx_orders_account_region',
+          unique: true,
+          type: 'BTREE',
+          visible: true,
+          columns: [
+            { columnName: 'account_id', isExpression: false, prefixLength: null, sortDirection: 'ASC' },
+            { columnName: 'region', isExpression: false, prefixLength: 8, sortDirection: 'DESC' },
+          ],
+        },
+      ],
+      foreignKeys: [
+        {
+          name: 'fk_orders_account',
+          direction: 'outbound',
+          source: { schemaName: 'app', tableName: 'orders' },
+          target: { schemaName: 'app', tableName: 'accounts' },
+          columns: [{ sourceColumnName: 'account_id', targetColumnName: 'id' }],
+          onDelete: 'CASCADE',
+          onUpdate: 'NO ACTION',
+        },
+        {
+          name: 'fk_order_items_order',
+          direction: 'inbound',
+          source: { schemaName: 'app', tableName: 'order_items' },
+          target: { schemaName: 'app', tableName: 'orders' },
+          columns: [{ sourceColumnName: 'order_id', targetColumnName: 'id' }],
+          onDelete: 'RESTRICT',
+          onUpdate: 'RESTRICT',
+        },
+      ],
+    });
+    assert.equal(calls.length, 3);
+    assert.match(calls[0].sql, /WHERE TABLE_SCHEMA = \? AND TABLE_NAME = \?/);
+    assert.deepEqual(calls[0].values, ['app', 'orders']);
+    const indexCall = calls.find((call) => call.sql.includes('FROM information_schema.STATISTICS'));
+    assert(indexCall !== undefined);
+    assert.match(indexCall.sql, /INDEX_NAME <> 'PRIMARY'/);
+    assert.deepEqual(indexCall.values, ['app', 'orders', 101]);
+    const foreignKeyCall = calls.find((call) => call.sql.includes('FROM information_schema.KEY_COLUMN_USAGE'));
+    assert(foreignKeyCall !== undefined);
+    assert.match(foreignKeyCall.sql, /REFERENTIAL_CONSTRAINTS/);
+    assert.deepEqual(foreignKeyCall.values, ['app', 'orders', 'app', 'orders', 101]);
+  } finally {
+    await client.close();
+  }
+});
+
+test('represents functional indexes without exposing their expressions', async () => {
+  const application = createApplication(async (options) => {
+    const sql = (options as { sql: string }).sql;
+    if (sql.includes('FROM information_schema.TABLES')) return [[{ schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' }]];
+    if (sql.includes('FROM information_schema.STATISTICS')) {
+      return [
+        [
+          {
+            indexName: 'idx_functional',
+            nonUnique: 1,
+            sequenceInIndex: 1,
+            columnName: null,
+            subPart: null,
+            collation: null,
+            indexType: 'BTREE',
+            isVisible: 'NO',
+          },
+        ],
+      ];
+    }
+    return [[]];
+  });
+  const client = await connect(application);
+
+  try {
+    const response = await client.request('tools/call', {
+      name: 'inspect_table_relations',
+      arguments: { schema: 'app', table: 'orders' },
+    });
+    const inspected = JSON.parse(toolText(response));
+    assert.deepEqual(inspected.secondaryIndexes[0].columns, [{ columnName: null, isExpression: true, prefixLength: null, sortDirection: null }]);
+    assert.equal('expression' in inspected.secondaryIndexes[0].columns[0], false);
+  } finally {
+    await client.close();
+  }
+});
+
+test('rejects invalid relationship inspection requests before querying the pool', async () => {
+  let calls = 0;
+  const application = createApplication(async () => {
+    calls += 1;
+    return [[]];
+  });
+  const client = await connect(application);
+
+  try {
+    for (const arguments_ of [
+      {},
+      { schema: 'app' },
+      { schema: '', table: 'orders' },
+      { schema: 'app\narchive', table: 'orders' },
+      { schema: 'app', table: 'orders\u0000archive' },
+      { schema: 'app', table: 123 },
+      { schema: 'app', table: 'orders', extra: true },
+    ]) {
+      const response = await client.request('tools/call', { name: 'inspect_table_relations', arguments: arguments_ });
+      assert.equal(response.result?.isError, true);
+      assert.match(toolText(response), /Invalid arguments/);
+    }
+    assert.equal(calls, 0);
+  } finally {
+    await client.close();
+  }
+});
+
+test('bounds and sanitizes relational metadata failures', async () => {
+  const application = createApplication(async (options) => {
+    const sql = (options as { sql: string }).sql;
+    if (sql.includes('FROM information_schema.TABLES')) return [[{ schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' }]];
+    if (sql.includes('FROM information_schema.STATISTICS')) {
+      return [
+        Array.from({ length: 101 }, (_, index) => ({
+          indexName: `idx_${index}`,
+          nonUnique: 1,
+          sequenceInIndex: 1,
+          columnName: 'id',
+          subPart: null,
+          collation: 'A',
+          indexType: 'BTREE',
+          isVisible: 'YES',
+        })),
+      ];
+    }
+    throw new Error('mysql://user:secret@host/relationship query detail');
+  });
+  const client = await connect(application);
+
+  try {
+    const response = await client.request('tools/call', {
+      name: 'inspect_table_relations',
+      arguments: { schema: 'app', table: 'orders' },
+    });
+    assert.equal(response.result?.isError, true);
+    assert.match(toolText(response), /Unable to inspect the requested table relationships/);
+    assert.doesNotMatch(toolText(response), /secret|query detail/i);
+  } finally {
+    await client.close();
+  }
+});
+
 test('advertises discovery tools as read-only with output schemas', async () => {
   const application = createApplication(async () => [[]]);
   const client = await connect(application);
@@ -438,65 +702,69 @@ test('advertises discovery tools as read-only with output schemas', async () => 
       readonly annotations?: { readonly readOnlyHint?: boolean };
       readonly outputSchema?: Record<string, unknown>;
     }>;
-    assert.deepEqual(
-      tools.map(({ name, annotations, outputSchema }) => ({ name, readOnlyHint: annotations?.readOnlyHint, outputSchema })),
-      [
-        {
-          name: 'list_accessible_schemas',
-          readOnlyHint: true,
-          outputSchema: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['metadata'],
-            properties: {
-              metadata: {
-                type: 'array',
-                maxItems: 100,
-                items: {
-                  type: 'object',
-                  additionalProperties: false,
-                  required: ['schemaName'],
-                  properties: { schemaName: { type: 'string' } },
-                },
+    const contractedTools = tools.map(({ name, annotations, outputSchema }) => {
+      const schema = JSON.parse(JSON.stringify(outputSchema)) as Record<string, unknown>;
+      if (name === 'list_accessible_schemas' || name === 'list_accessible_tables') {
+        const required = schema.required as string[];
+        const properties = schema.properties as Record<string, unknown>;
+        assert(required.includes('nextCursor'));
+        assert.deepEqual(properties.nextCursor, { anyOf: [{ type: 'string', pattern: '^[0-9a-f]{64}$' }, { type: 'null' }] });
+        schema.required = required.filter((field) => field !== 'nextCursor');
+        delete properties.nextCursor;
+      }
+      if (name === 'describe_table') {
+        const properties = schema.properties as Record<string, unknown>;
+        const columns = properties.columns as { items: { required: string[]; properties: Record<string, unknown> } };
+        for (const field of ['columnType', 'characterSet', 'collation', 'isGenerated', 'isAutoIncrement', 'hasNonNullDefault']) {
+          assert(columns.items.required.includes(field));
+          delete columns.items.properties[field];
+          columns.items.required = columns.items.required.filter((required) => required !== field);
+        }
+      }
+      return { name, readOnlyHint: annotations?.readOnlyHint, outputSchema: schema };
+    });
+    const discoveryToolNames = new Set([
+      'list_accessible_schemas',
+      'list_accessible_tables',
+      'describe_table',
+      'execute_read_only_query',
+      'explain_read_only_query',
+    ]);
+    const discoveryTools = contractedTools.filter(({ name }) => discoveryToolNames.has(name));
+    assert.deepEqual(discoveryTools, [
+      {
+        name: 'list_accessible_schemas',
+        readOnlyHint: true,
+        outputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['metadata'],
+          properties: {
+            metadata: {
+              type: 'array',
+              maxItems: 100,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['schemaName'],
+                properties: { schemaName: { type: 'string' } },
               },
             },
           },
         },
-        {
-          name: 'list_accessible_tables',
-          readOnlyHint: true,
-          outputSchema: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['metadata'],
-            properties: {
-              metadata: {
-                type: 'array',
-                maxItems: 100,
-                items: {
-                  type: 'object',
-                  additionalProperties: false,
-                  required: ['schemaName', 'tableName', 'tableType'],
-                  properties: {
-                    schemaName: { type: 'string' },
-                    tableName: { type: 'string' },
-                    tableType: { type: 'string' },
-                  },
-                },
-              },
-            },
-          },
-        },
-        {
-          name: 'describe_table',
-          readOnlyHint: true,
-          outputSchema: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['table', 'columns', 'metadataRevision'],
-            properties: {
-              metadataRevision: { type: 'string', pattern: '^[0-9a-f]{64}$' },
-              table: {
+      },
+      {
+        name: 'list_accessible_tables',
+        readOnlyHint: true,
+        outputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['metadata'],
+          properties: {
+            metadata: {
+              type: 'array',
+              maxItems: 100,
+              items: {
                 type: 'object',
                 additionalProperties: false,
                 required: ['schemaName', 'tableName', 'tableType'],
@@ -506,94 +774,115 @@ test('advertises discovery tools as read-only with output schemas', async () => 
                   tableType: { type: 'string' },
                 },
               },
-              columns: {
-                type: 'array',
-                maxItems: 100,
-                items: {
-                  type: 'object',
-                  additionalProperties: false,
-                  required: ['columnName', 'dataType', 'isNullable', 'columnKey'],
-                  properties: {
-                    columnName: { type: 'string' },
-                    dataType: { type: 'string' },
-                    isNullable: { type: 'boolean' },
-                    columnKey: { type: 'string' },
-                  },
+            },
+          },
+        },
+      },
+      {
+        name: 'describe_table',
+        readOnlyHint: true,
+        outputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['table', 'columns'],
+          properties: {
+            table: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['schemaName', 'tableName', 'tableType'],
+              properties: {
+                schemaName: { type: 'string' },
+                tableName: { type: 'string' },
+                tableType: { type: 'string' },
+              },
+            },
+            columns: {
+              type: 'array',
+              maxItems: 100,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['columnName', 'dataType', 'isNullable', 'columnKey'],
+                properties: {
+                  columnName: { type: 'string' },
+                  dataType: { type: 'string' },
+                  isNullable: { type: 'boolean' },
+                  columnKey: { type: 'string' },
                 },
               },
             },
           },
         },
-        {
-          name: 'execute_read_only_query',
-          readOnlyHint: true,
-          outputSchema: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['columns', 'rows'],
-            properties: {
-              columns: {
-                type: 'array',
-                maxItems: 100,
-                items: {
-                  type: 'object',
-                  additionalProperties: false,
-                  required: ['name', 'type'],
-                  properties: {
-                    name: { type: 'string' },
-                    type: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-                  },
+      },
+      {
+        name: 'execute_read_only_query',
+        readOnlyHint: true,
+        outputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['columns', 'rows'],
+          properties: {
+            columns: {
+              type: 'array',
+              maxItems: 100,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['name', 'type'],
+                properties: {
+                  name: { type: 'string' },
+                  type: { anyOf: [{ type: 'string' }, { type: 'null' }] },
                 },
               },
-              rows: {
-                type: 'array',
-                maxItems: 100,
-                items: {
-                  type: 'object',
-                  additionalProperties: {
-                    anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }],
-                  },
+            },
+            rows: {
+              type: 'array',
+              maxItems: 100,
+              items: {
+                type: 'object',
+                additionalProperties: {
+                  anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }],
                 },
               },
             },
           },
         },
-        {
-          name: 'explain_read_only_query',
-          readOnlyHint: true,
-          outputSchema: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['columns', 'rows'],
-            properties: {
-              columns: {
-                type: 'array',
-                maxItems: 100,
-                items: {
-                  type: 'object',
-                  additionalProperties: false,
-                  required: ['name', 'type'],
-                  properties: {
-                    name: { type: 'string' },
-                    type: { anyOf: [{ type: 'string' }, { type: 'null' }] },
-                  },
+      },
+      {
+        name: 'explain_read_only_query',
+        readOnlyHint: true,
+        outputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['columns', 'rows'],
+          properties: {
+            columns: {
+              type: 'array',
+              maxItems: 100,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['name', 'type'],
+                properties: {
+                  name: { type: 'string' },
+                  type: { anyOf: [{ type: 'string' }, { type: 'null' }] },
                 },
               },
-              rows: {
-                type: 'array',
-                maxItems: 100,
-                items: {
-                  type: 'object',
-                  additionalProperties: {
-                    anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }],
-                  },
+            },
+            rows: {
+              type: 'array',
+              maxItems: 100,
+              items: {
+                type: 'object',
+                additionalProperties: {
+                  anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }],
                 },
               },
             },
           },
         },
-      ],
-    );
+      },
+    ]);
   } finally {
     await client.close();
   }

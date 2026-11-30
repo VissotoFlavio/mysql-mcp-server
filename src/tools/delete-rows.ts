@@ -19,8 +19,14 @@ import {
   type DmlTarget,
 } from './dml-input.js';
 
-type DeleteRowsInput = Readonly<{ schema: string; table: string; filters: readonly DmlFilter[]; limit: number; reason: string }>;
-type NormalizedDeleteRowsInput = Readonly<{ target: DmlTarget; filters: readonly DmlFilter[]; limit: number }>;
+type DeleteRowsInput = Readonly<{
+  schema: string;
+  table: string;
+  filters: readonly DmlFilter[];
+  limit: number;
+  reason: string;
+}>;
+export type NormalizedDeleteRowsInput = Readonly<{ target: DmlTarget; filters: readonly DmlFilter[]; limit: number }>;
 type DeleteRowsResult = Readonly<{
   operation: 'delete';
   operationId: string;
@@ -140,13 +146,10 @@ function deleteRowsOutputJsonSchema(): Record<string, unknown> {
     ],
   };
 }
-function normalizeInput(value: unknown): NormalizedDeleteRowsInput {
+export function normalizeDeleteRowsInput(value: unknown): NormalizedDeleteRowsInput {
   assertDmlPayloadSize(value, 'input');
-  if (
-    !isRecord(value) ||
-    Object.keys(value).length !== 5 ||
-    Object.keys(value).some((key) => !['schema', 'table', 'filters', 'limit', 'reason'].includes(key))
-  )
+  const fields = ['schema', 'table', 'filters', 'limit', 'reason'];
+  if (!isRecord(value) || Object.keys(value).length !== fields.length || Object.keys(value).some((key) => !fields.includes(key)))
     throw new DmlInputValidationError('invalid_value', 'input');
   const snapshot = structuredClone(value) as Record<string, unknown>;
   const target = normalizeDmlTarget({ schema: snapshot.schema, table: snapshot.table, reason: snapshot.reason }, 'input');
@@ -170,14 +173,14 @@ export function registerDeleteRowsTool(server: McpServer, mysql: ConnectionLayer
     'delete_rows',
     {
       title: 'Delete selected rows from a MySQL table',
-      description: `Deletes bounded selected rows from one validated MySQL base table using one prepared statement. The operation is destructive, non-idempotent, audited, and requires DML opt-in; cascades remain the schema's responsibility.`,
+      description: `Deletes bounded selected rows from one validated MySQL base table using one prepared statement. The operation is destructive, non-idempotent, audited, and executes directly with the supplied structured input; cascades remain the schema's responsibility.`,
       inputSchema: deleteRowsInputSchema,
       outputSchema: deleteRowsOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
       try {
-        const normalized = normalizeInput(input);
+        const normalized = normalizeDeleteRowsInput(input);
         const metadata = await validateDmlMetadata(mysql, normalized.target.schema, normalized.target.table, [], { operation: 'delete' });
         const statementInput = {
           target: normalized.target,

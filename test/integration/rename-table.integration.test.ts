@@ -11,7 +11,6 @@ import { createMcpApplication } from '../../src/server.js';
 const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
   process.env.MYSQL_DDL_INTEGRATION_TEST === 'true' &&
-  process.env.MYSQL_DDL_ENABLED === 'true' &&
   process.env.MYSQL_DDL_INTEGRATION_CONFIRM === 'isolated-database-schema';
 const schema = process.env.MYSQL_INTEGRATION_SCHEMA ?? process.env.MYSQL_DATABASE;
 const table = process.env.MYSQL_DDL_INTEGRATION_TABLE === undefined ? undefined : process.env.MYSQL_DDL_INTEGRATION_TABLE + '_rt';
@@ -37,7 +36,7 @@ interface FixtureColumnRow extends RowDataPacket {
   readonly COLUMN_KEY: string;
 }
 
-test('runs the opt-in rename_table contract against one isolated temporary table', { skip: !enabled }, async () => {
+test('runs the rename_table contract against one isolated temporary table', { skip: !enabled }, async () => {
   assert.match(table ?? '', /^mcp_ddl_test_[A-Za-z0-9_]{1,50}$/);
   assert.match(renamedTable ?? '', /^mcp_ddl_test_[A-Za-z0-9_]{1,52}$/);
   assert.match(schema ?? '', /^[A-Za-z0-9_]{1,64}$/);

@@ -4,6 +4,8 @@
 
 Use absolute paths and inspect only sanitized error messages. Do not print `.env`, credentials, connection strings, TLS contents, or raw database errors.
 
+The server keeps up to `MYSQL_POOL_LIMIT` MySQL connections per running MCP instance. Idle connections are normally retired after `MYSQL_IDLE_TIMEOUT_MS`. Closing the stdio client, including stdin EOF, closes that instance's pool; SIGINT and SIGTERM also close it. If a MySQL account reaches its simultaneous-connection limit, check how many MCP instances and other clients share the account before increasing the limit.
+
 | Symptom                                          | Check                                                                                            | Safe action                                                                                                                                            |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Invalid MySQL configuration`                    | Required values, `KEY=` optional lines, exact `true`/`false` spelling, and `--env-file` path     | Copy the packaged `.env.example`, fill only the four required values, and leave unused optional lines commented out.                                   |

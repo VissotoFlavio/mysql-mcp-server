@@ -39,6 +39,11 @@ export interface InsertDmlBuilderInput {
   readonly rows: readonly DmlRow[];
 }
 
+export interface UpsertDmlBuilderInput extends InsertDmlBuilderInput {
+  readonly conflictColumns: readonly string[];
+  readonly updateColumns: readonly string[];
+}
+
 export type DeleteDmlBuilderInput = DmlBuilderInput;
 
 export interface BuiltDmlStatement {
@@ -322,6 +327,20 @@ export function buildDeleteStatement(input: DeleteDmlBuilderInput): BuiltDmlStat
   );
 }
 
+/** Builds the bounded, value-free read used to count a proposed update or delete. */
+export function buildDmlPreviewStatement(input: DmlBuilderInput): BuiltDmlStatement {
+  const request = exactDataRecord(input, ['target', 'filters', 'limit', 'columns', 'primaryKey'], 'input');
+  const columns = normalizedColumns(request.columns, 'input');
+  const catalog = new Set(columns);
+  const filters = compileFilters(normalizeDmlFilters(request.filters, catalog));
+  const limit = validateLimit(request.limit);
+  const orderBy = orderByPrimaryKey(request.primaryKey, catalog);
+  return immutableStatement(
+    `SELECT 1 AS matched FROM ${escapeTarget(request.target as DmlTarget)} WHERE ${filters.sql} ORDER BY ${orderBy} LIMIT ${limit}`,
+    filters.values,
+  );
+}
+
 export function buildInsertStatement(input: InsertDmlBuilderInput): BuiltDmlStatement {
   const request = exactDataRecord(input, ['target', 'columns', 'rows'], 'input');
   const columns = normalizedColumns(request.columns, 'columns');
@@ -349,4 +368,18 @@ export function buildInsertStatement(input: InsertDmlBuilderInput): BuiltDmlStat
       .join(', ')}`,
     values,
   );
+}
+
+/** Builds one bounded INSERT ... ON DUPLICATE KEY UPDATE statement from validated metadata. */
+export function buildUpsertStatement(input: UpsertDmlBuilderInput): BuiltDmlStatement {
+  const request = exactDataRecord(input, ['target', 'columns', 'rows', 'conflictColumns', 'updateColumns'], 'input');
+  const columns = normalizedColumns(request.columns, 'columns');
+  const catalog = new Set(columns);
+  const conflictColumns = normalizedColumns(request.conflictColumns, 'conflictColumns').map((column) => assertKnownColumn(column, catalog));
+  const updateColumns = normalizedColumns(request.updateColumns, 'updateColumns').map((column) => assertKnownColumn(column, catalog));
+  if (conflictColumns.length === 0 || updateColumns.length === 0 || updateColumns.some((column) => conflictColumns.includes(column)))
+    fail('invalid_value', 'input');
+  const insert = buildInsertStatement({ target: request.target as DmlTarget, columns, rows: request.rows as DmlRow[] });
+  const updateClause = updateColumns.map((column) => `${escapeIdentifier(column)} = VALUES(${escapeIdentifier(column)})`).join(', ');
+  return immutableStatement(`${insert.sql} ON DUPLICATE KEY UPDATE ${updateClause}`, insert.values);
 }

@@ -7,8 +7,6 @@ import {
 } from './create-index-input.js';
 import { snapshotDdlInput } from './ddl-input-snapshot.js';
 
-export const TRUNCATE_TABLE_CONFIRMATION_PREFIX = 'TRUNCATE_TABLE:';
-export const TRUNCATE_TABLE_METADATA_REVISION_LENGTH = 64;
 export const MAX_TRUNCATE_TABLE_IDENTIFIER_LENGTH = MAX_CREATE_INDEX_IDENTIFIER_LENGTH;
 export const MAX_TRUNCATE_TABLE_REASON_LENGTH = MAX_CREATE_INDEX_REASON_LENGTH;
 export const MAX_TRUNCATE_TABLE_PAYLOAD_BYTES = MAX_CREATE_INDEX_PAYLOAD_BYTES;
@@ -16,21 +14,15 @@ export const MAX_TRUNCATE_TABLE_NESTING_DEPTH = MAX_CREATE_INDEX_NESTING_DEPTH;
 export const TRUNCATE_TABLE_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN = CREATE_INDEX_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN;
 
 const CONTROL_CHARACTER_PATTERN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
-const TRUNCATE_TABLE_CONFIRMATION_PATTERN = new RegExp(
-  `^${TRUNCATE_TABLE_CONFIRMATION_PREFIX}[0-9a-f]{${TRUNCATE_TABLE_METADATA_REVISION_LENGTH}}$`,
-  'u',
-);
 
 export type TruncateTableInput = Readonly<{
   schema: string;
   table: string;
   reason: string;
-  confirmation: string;
 }>;
 
 export type TruncateTableValidationCode =
   | 'additional_property'
-  | 'confirmation_required'
   | 'control_character'
   | 'invalid_identifier'
   | 'invalid_payload'
@@ -43,7 +35,6 @@ export type TruncateTableValidationCode =
 
 const SAFE_MESSAGES: Readonly<Record<TruncateTableValidationCode, string>> = {
   additional_property: 'Additional properties are not accepted.',
-  confirmation_required: 'A target-bound TRUNCATE_TABLE confirmation is required.',
   control_character: 'Control characters are not accepted here.',
   invalid_identifier: 'Identifiers must be unquoted names.',
   invalid_payload: 'The payload must be a safe JSON value.',
@@ -95,22 +86,6 @@ function reason(value: unknown): string {
   return normalized;
 }
 
-function confirmation(value: unknown): string {
-  if (typeof value !== 'string') fail('invalid_type', 'input.confirmation');
-  if (!TRUNCATE_TABLE_CONFIRMATION_PATTERN.test(value)) fail('confirmation_required', 'input.confirmation');
-  return value;
-}
-
-export function truncateTableMetadataRevision(confirmation: string): string {
-  if (!TRUNCATE_TABLE_CONFIRMATION_PATTERN.test(confirmation)) throw new Error('Invalid TRUNCATE TABLE confirmation.');
-  return confirmation.slice(TRUNCATE_TABLE_CONFIRMATION_PREFIX.length);
-}
-
-export function createTruncateTableConfirmation(metadataRevision: string): string {
-  if (!/^[0-9a-f]{64}$/u.test(metadataRevision)) throw new Error('Invalid TRUNCATE TABLE metadata revision.');
-  return `${TRUNCATE_TABLE_CONFIRMATION_PREFIX}${metadataRevision}`;
-}
-
 export function normalizeTruncateTableInput(value: unknown): TruncateTableInput {
   let payload: unknown;
   try {
@@ -124,7 +99,7 @@ export function normalizeTruncateTableInput(value: unknown): TruncateTableInput 
     fail('invalid_payload', 'input');
   }
   if (!record(payload)) fail('invalid_type', 'input');
-  const required = ['schema', 'table', 'reason', 'confirmation'];
+  const required = ['schema', 'table', 'reason'];
   if (Reflect.ownKeys(payload).some((key) => typeof key !== 'string' || !required.includes(key))) fail('additional_property', 'input');
   const missing = required.find((key) => !Object.hasOwn(payload, key));
   if (missing !== undefined) fail('missing_property', `input.${missing}`);
@@ -132,7 +107,6 @@ export function normalizeTruncateTableInput(value: unknown): TruncateTableInput 
     schema: identifier(payload.schema, 'input.schema'),
     table: identifier(payload.table, 'input.table'),
     reason: reason(payload.reason),
-    confirmation: confirmation(payload.confirmation),
   });
 }
 
@@ -148,7 +122,7 @@ export function truncateTableInputJsonSchema(): Record<string, unknown> {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     type: 'object',
     additionalProperties: false,
-    required: ['schema', 'table', 'reason', 'confirmation'],
+    required: ['schema', 'table', 'reason'],
     properties: {
       schema: identifier,
       table: identifier,
@@ -157,10 +131,6 @@ export function truncateTableInputJsonSchema(): Record<string, unknown> {
         minLength: 1,
         maxLength: MAX_TRUNCATE_TABLE_REASON_LENGTH,
         pattern: `^(?=.*\\S)${TRUNCATE_TABLE_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN.slice(1)}`,
-      },
-      confirmation: {
-        type: 'string',
-        pattern: `^${TRUNCATE_TABLE_CONFIRMATION_PREFIX}[0-9a-f]{${TRUNCATE_TABLE_METADATA_REVISION_LENGTH}}$`,
       },
     },
   };

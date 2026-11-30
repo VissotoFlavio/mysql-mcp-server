@@ -7,7 +7,6 @@ import {
 } from './create-index-input.js';
 import { snapshotDdlInput } from './ddl-input-snapshot.js';
 
-export const ALTER_TABLE_DROP_COLUMN_CONFIRMATION = 'DROP_COLUMN';
 export const MAX_ALTER_TABLE_DROP_COLUMN_IDENTIFIER_LENGTH = MAX_CREATE_INDEX_IDENTIFIER_LENGTH;
 export const MAX_ALTER_TABLE_DROP_COLUMN_REASON_LENGTH = MAX_CREATE_INDEX_REASON_LENGTH;
 export const MAX_ALTER_TABLE_DROP_COLUMN_PAYLOAD_BYTES = MAX_CREATE_INDEX_PAYLOAD_BYTES;
@@ -21,12 +20,10 @@ export type AlterTableDropColumnInput = Readonly<{
   table: string;
   column: string;
   reason: string;
-  confirmation: typeof ALTER_TABLE_DROP_COLUMN_CONFIRMATION;
 }>;
 
 export type AlterTableDropColumnValidationCode =
   | 'additional_property'
-  | 'confirmation_required'
   | 'control_character'
   | 'invalid_identifier'
   | 'invalid_payload'
@@ -39,7 +36,6 @@ export type AlterTableDropColumnValidationCode =
 
 const SAFE_MESSAGES: Readonly<Record<AlterTableDropColumnValidationCode, string>> = {
   additional_property: 'Additional properties are not accepted.',
-  confirmation_required: 'The exact DROP_COLUMN confirmation is required.',
   control_character: 'Control characters are not accepted here.',
   invalid_identifier: 'Identifiers must be unquoted names.',
   invalid_payload: 'The payload must be a safe JSON value.',
@@ -110,17 +106,15 @@ function payloadSnapshot(value: unknown): unknown {
 export function normalizeAlterTableDropColumnInput(value: unknown): AlterTableDropColumnInput {
   const payload = payloadSnapshot(value);
   if (!isRecord(payload)) fail('invalid_type', 'input');
-  const required = ['schema', 'table', 'column', 'reason', 'confirmation'];
+  const required = ['schema', 'table', 'column', 'reason'];
   if (Reflect.ownKeys(payload).some((key) => typeof key !== 'string' || !required.includes(key))) fail('additional_property', 'input');
   const missing = required.find((key) => !Object.hasOwn(payload, key));
   if (missing !== undefined) fail('missing_property', `input.${missing}`);
-  if (payload.confirmation !== ALTER_TABLE_DROP_COLUMN_CONFIRMATION) fail('confirmation_required', 'input.confirmation');
   return Object.freeze({
     schema: identifier(payload.schema, 'input.schema'),
     table: identifier(payload.table, 'input.table'),
     column: identifier(payload.column, 'input.column'),
     reason: reason(payload.reason),
-    confirmation: ALTER_TABLE_DROP_COLUMN_CONFIRMATION,
   });
 }
 
@@ -136,7 +130,7 @@ export function alterTableDropColumnInputJsonSchema(): Record<string, unknown> {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     type: 'object',
     additionalProperties: false,
-    required: ['schema', 'table', 'column', 'reason', 'confirmation'],
+    required: ['schema', 'table', 'column', 'reason'],
     properties: {
       schema: identifier,
       table: identifier,
@@ -147,7 +141,6 @@ export function alterTableDropColumnInputJsonSchema(): Record<string, unknown> {
         maxLength: MAX_ALTER_TABLE_DROP_COLUMN_REASON_LENGTH,
         pattern: `^(?=.*\\S)${ALTER_TABLE_DROP_COLUMN_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN.slice(1)}`,
       },
-      confirmation: { const: ALTER_TABLE_DROP_COLUMN_CONFIRMATION },
     },
   };
 }

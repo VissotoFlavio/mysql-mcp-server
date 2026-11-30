@@ -38,35 +38,25 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
   return { request };
 }
 
-const description = {
-  table: { schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' },
-  columns: [{ columnName: 'id', dataType: 'bigint', isNullable: false, columnKey: 'PRI' }],
-};
-test('drop_table is capability-gated, revision-bound, canonical, verified, and sanitized', async () => {
+test('advertises and executes drop_table directly despite legacy capability values', async () => {
   let executed = false;
   let executeCalls = 0;
   const application = createMcpApplication({
-    environment: validEnvironment({
-      MYSQL_DDL_ENABLED: 'true',
-      MYSQL_DDL_DROP_TABLE_ENABLED: 'true',
-      MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE: 'true',
-    }),
+    environment: validEnvironment({ MYSQL_DDL_ENABLED: 'false', MYSQL_DDL_DROP_TABLE_ENABLED: 'false' }),
     driver: {
       createPool: () =>
         ({
           async query(options: { sql: string }) {
-            if (
-              options.sql.includes('KEY_COLUMN_USAGE') ||
-              options.sql.includes('VIEW_TABLE_USAGE') ||
-              options.sql.includes('information_schema.TRIGGERS')
-            )
+            if (options.sql.includes('KEY_COLUMN_USAGE') || options.sql.includes('VIEW_TABLE_USAGE') || options.sql.includes('TRIGGERS'))
               return [[], []];
             return executed
               ? [[], []]
               : [
                   [
                     {
-                      ...description.table,
+                      schemaName: 'app',
+                      tableName: 'orders',
+                      tableType: 'BASE TABLE',
                       createTime: '2026-11-09 20:00:00',
                       columnName: 'id',
                       dataType: 'bigint',
@@ -89,75 +79,15 @@ test('drop_table is capability-gated, revision-bound, canonical, verified, and s
   });
   const client = await connect(application);
   try {
-    const listed = (await client.request('tools/list', {})).result?.tools as readonly { name: string }[];
-    assert.ok(listed.some(({ name }) => name === 'drop_table'));
-    const described = await client.request('tools/call', { name: 'describe_table', arguments: { schema: 'app', table: 'orders' } });
-    const metadataRevision = (described.result?.structuredContent as { metadataRevision: string }).metadataRevision;
+    const tools = (await client.request('tools/list', {})).result?.tools as readonly { name: string }[];
+    assert.ok(tools.some(({ name }) => name === 'drop_table'));
     const response = await client.request('tools/call', {
       name: 'drop_table',
-      arguments: { schema: 'app', table: 'orders', reason: 'Remove the retired table.', confirmation: `DROP_TABLE:${metadataRevision}` },
+      arguments: { schema: 'app', table: 'orders', reason: 'Remove the retired table.' },
     });
     assert.equal(response.result?.isError, undefined);
+    assert.equal((response.result?.structuredContent as { operation: string }).operation, 'drop_table');
     assert.equal(executeCalls, 1);
-    assert.deepEqual(JSON.parse((response.result?.content as readonly { text: string }[])[0].text), {
-      operation: 'drop_table',
-      operationId: (response.result?.structuredContent as { operationId: string }).operationId,
-      target: { schema: 'app', table: 'orders' },
-      warnings: 0,
-    });
-    assert.doesNotMatch(JSON.stringify(response), /DROP TABLE|retired table|[a-f0-9]{64}/);
-  } finally {
-    await application.close();
-  }
-});
-
-test('rejects a stale revision before executing DROP TABLE', async () => {
-  let executeCalls = 0;
-  let dataType = 'bigint';
-  const application = createMcpApplication({
-    environment: validEnvironment({
-      MYSQL_DDL_ENABLED: 'true',
-      MYSQL_DDL_DROP_TABLE_ENABLED: 'true',
-      MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE: 'true',
-    }),
-    driver: {
-      createPool: () =>
-        ({
-          async query(options: { sql: string }) {
-            if (
-              options.sql.includes('KEY_COLUMN_USAGE') ||
-              options.sql.includes('VIEW_TABLE_USAGE') ||
-              options.sql.includes('information_schema.TRIGGERS')
-            )
-              return [[], []];
-            return [
-              [{ ...description.table, createTime: '2026-11-09 20:00:00', columnName: 'id', dataType, isNullable: 'NO', columnKey: 'PRI' }],
-              [],
-            ];
-          },
-          async execute() {
-            executeCalls += 1;
-            return [{ affectedRows: 0, warningStatus: 0 }, []];
-          },
-          async end() {},
-        }) as never,
-    },
-  });
-  const client = await connect(application);
-  try {
-    const described = await client.request('tools/call', { name: 'describe_table', arguments: { schema: 'app', table: 'orders' } });
-    const metadataRevision = (described.result?.structuredContent as { metadataRevision: string }).metadataRevision;
-    dataType = 'varchar';
-    const response = await client.request('tools/call', {
-      name: 'drop_table',
-      arguments: { schema: 'app', table: 'orders', reason: 'Remove it.', confirmation: `DROP_TABLE:${metadataRevision}` },
-    });
-    assert.equal(response.result?.isError, true);
-    assert.deepEqual(response.result?.structuredContent, {
-      code: 'MYSQL_DDL_METADATA_INVALID',
-      message: 'Unable to validate the requested table metadata.',
-    });
-    assert.equal(executeCalls, 0);
   } finally {
     await application.close();
   }

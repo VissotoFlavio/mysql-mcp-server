@@ -7,26 +7,21 @@ import {
 } from './create-index-input.js';
 import { snapshotDdlInput } from './ddl-input-snapshot.js';
 
-export const DROP_SCHEMA_CONFIRMATION_PREFIX = 'DROP_SCHEMA:';
-export const DROP_SCHEMA_METADATA_REVISION_LENGTH = 64;
 export const MAX_DROP_SCHEMA_IDENTIFIER_LENGTH = MAX_CREATE_INDEX_IDENTIFIER_LENGTH;
 export const MAX_DROP_SCHEMA_REASON_LENGTH = MAX_CREATE_INDEX_REASON_LENGTH;
 export const MAX_DROP_SCHEMA_PAYLOAD_BYTES = MAX_CREATE_INDEX_PAYLOAD_BYTES;
 export const MAX_DROP_SCHEMA_NESTING_DEPTH = MAX_CREATE_INDEX_NESTING_DEPTH;
 export const DROP_SCHEMA_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN = CREATE_INDEX_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN;
 
-const CONFIRMATION_PATTERN = new RegExp(`^${DROP_SCHEMA_CONFIRMATION_PREFIX}[0-9a-f]{${DROP_SCHEMA_METADATA_REVISION_LENGTH}}$`, 'u');
 const CONTROL_CHARACTER_PATTERN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
 export type DropSchemaInput = Readonly<{
   schema: string;
   reason: string;
-  confirmation?: string;
 }>;
 
 export type DropSchemaValidationCode =
   | 'additional_property'
-  | 'confirmation_required'
   | 'control_character'
   | 'invalid_identifier'
   | 'invalid_payload'
@@ -39,7 +34,6 @@ export type DropSchemaValidationCode =
 
 const SAFE_MESSAGES: Readonly<Record<DropSchemaValidationCode, string>> = {
   additional_property: 'Additional properties are not accepted.',
-  confirmation_required: 'A target-bound DROP_SCHEMA confirmation is required.',
   control_character: 'Control characters are not accepted here.',
   invalid_identifier: 'Identifiers must be unquoted names.',
   invalid_payload: 'The payload must be a safe JSON value.',
@@ -91,22 +85,6 @@ function reason(value: unknown): string {
   return normalized;
 }
 
-function confirmation(value: unknown): string {
-  if (typeof value !== 'string') fail('invalid_type', 'input.confirmation');
-  if (!CONFIRMATION_PATTERN.test(value)) fail('confirmation_required', 'input.confirmation');
-  return value;
-}
-
-export function dropSchemaMetadataRevision(confirmationValue: string): string {
-  if (!CONFIRMATION_PATTERN.test(confirmationValue)) throw new Error('Invalid DROP SCHEMA confirmation.');
-  return confirmationValue.slice(DROP_SCHEMA_CONFIRMATION_PREFIX.length);
-}
-
-export function createDropSchemaConfirmation(metadataRevision: string): string {
-  if (!/^[0-9a-f]{64}$/u.test(metadataRevision)) throw new Error('Invalid DROP SCHEMA metadata revision.');
-  return `${DROP_SCHEMA_CONFIRMATION_PREFIX}${metadataRevision}`;
-}
-
 export function normalizeDropSchemaInput(value: unknown): DropSchemaInput {
   let payload: unknown;
   try {
@@ -121,16 +99,12 @@ export function normalizeDropSchemaInput(value: unknown): DropSchemaInput {
   }
   if (!record(payload)) fail('invalid_type', 'input');
   const required = ['schema', 'reason'];
-  const optional = ['confirmation'];
-  const allowed = new Set([...required, ...optional]);
-  if (Reflect.ownKeys(payload).some((key) => typeof key !== 'string' || !allowed.has(key))) fail('additional_property', 'input');
+  if (Reflect.ownKeys(payload).some((key) => typeof key !== 'string' || !required.includes(key))) fail('additional_property', 'input');
   const missing = required.find((key) => !Object.hasOwn(payload, key));
   if (missing !== undefined) fail('missing_property', `input.${missing}`);
-  const normalizedConfirmation = Object.hasOwn(payload, 'confirmation') ? confirmation(payload.confirmation) : undefined;
   return Object.freeze({
     schema: identifier(payload.schema, 'input.schema'),
     reason: reason(payload.reason),
-    ...(normalizedConfirmation === undefined ? {} : { confirmation: normalizedConfirmation }),
   });
 }
 
@@ -155,7 +129,6 @@ export function dropSchemaInputJsonSchema(): Record<string, unknown> {
         maxLength: MAX_DROP_SCHEMA_REASON_LENGTH,
         pattern: `^(?=.*\\S)${DROP_SCHEMA_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN.slice(1)}`,
       },
-      confirmation: { type: 'string', pattern: `^${DROP_SCHEMA_CONFIRMATION_PREFIX}[0-9a-f]{${DROP_SCHEMA_METADATA_REVISION_LENGTH}}$` },
     },
   };
 }

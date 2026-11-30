@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.20.0 - 2026-11-30
+
+- [#211 — story: remove MCP usage gates from structured write capabilities](https://github.com/VissotoFlavio/mysql-mcp-server/issues/211): makes structured DML and DDL tools available without local capability flags, confirmation tokens, metadata-completeness attestations, or drop-schema allowlists. MySQL privileges, bounded structured input, metadata validation, auditing, and no-automatic-retry behavior remain in effect.
+
+- [#209 — fix: expose configured drop_table tool to Codex clients](https://github.com/VissotoFlavio/mysql-mcp-server/issues/209): documents the three required Codex launch opt-ins, restart and safe diagnosis flow, and verifies actual MCP tool registration for complete and incomplete configurations.
+- [#202 — ddl: safe incremental capabilities](https://github.com/VissotoFlavio/mysql-mcp-server/issues/202): work in progress; adds the strict structured input and canonical SQL builder for one numeric `CHECK` comparison. MCP execution, metadata and existing-data preflight, defaults, and joined views are pending.
+- [#207 — fix: close MySQL pool on stdio disconnect](https://github.com/VissotoFlavio/mysql-mcp-server/issues/207): closes the database pool once when the MCP client ends the stdio transport, including stdin EOF, while preserving signal and startup-failure cleanup.
+- [#200 — dml: require preview-bound update and delete confirmations](https://github.com/VissotoFlavio/mysql-mcp-server/issues/200): adds bounded read-only impact previews and short-lived, single-use confirmations bound to the exact normalized request and revalidated target metadata; preview, audit, and public evidence expose no row values.
+- [#199 — discovery: add relational metadata inspection and pagination](https://github.com/VissotoFlavio/mysql-mcp-server/issues/199): adds bounded, expiring opaque discovery cursors, non-secret column planning metadata, and bounded secondary-index plus inbound/outbound foreign-key inspection without returning default values, index expressions, definitions, or database rows.
+
 ## 0.19.2 - 2026-11-12
 
 - [#192 — docs: improve onboarding and safe first use](https://github.com/VissotoFlavio/mysql-mcp-server/issues/192): make `.env.example` copyable after filling only required connection values, add template and installed-package smoke coverage, improve the README landing page and first-use prompts, package the onboarding illustration, clarify the read-only/opt-in boundary, and add package onboarding, Codex, configuration, and troubleshooting guidance.

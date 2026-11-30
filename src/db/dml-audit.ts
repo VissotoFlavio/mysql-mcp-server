@@ -14,7 +14,7 @@ import { MAX_DML_FILTER_IN_VALUES, MAX_DML_FILTERS, MAX_DML_LIMIT } from './dml-
 import type { DeleteDmlBuilderInput, UpdateDmlBuilderInput } from './dml-builder.js';
 import { classifyDmlDriverCode } from './dml-error-codes.js';
 import { DmlMetadataError } from './metadata.js';
-import { ConnectionError, DmlDisabledError, DmlDriverError, QueryTimeoutError } from './pool.js';
+import { ConnectionError, DmlDriverError, QueryTimeoutError } from './pool.js';
 import { DmlPolicyError } from './sql-policy.js';
 
 export type DmlOperation = 'insert' | 'update' | 'delete';
@@ -57,7 +57,6 @@ export interface SafeDmlOutcome {
   readonly code:
     | 'MYSQL_DML_INVALID_ARGUMENT'
     | 'MYSQL_DML_INCOMPATIBLE_OBJECT'
-    | 'MYSQL_DML_DISABLED'
     | 'MYSQL_DML_FAILED'
     | 'MYSQL_DML_OUTCOME_UNKNOWN'
     | 'MYSQL_CONSTRAINT_VIOLATION'
@@ -449,7 +448,6 @@ const OUTCOMES = {
     code: 'MYSQL_DML_INCOMPATIBLE_OBJECT',
     message: 'The requested object is incompatible with this DML operation.',
   },
-  disabled: { result: 'rejected', code: 'MYSQL_DML_DISABLED', message: 'DML execution is disabled.' },
   failed: { result: 'failed', code: 'MYSQL_DML_FAILED', message: 'The DML operation failed.' },
   unknown: {
     result: 'indeterminate',
@@ -468,7 +466,6 @@ export function toSafeDmlOutcome(error: unknown, submitted = false): SafeDmlOutc
     if (safeInstanceOf(error, DmlInputValidationError) || safeInstanceOf(error, DmlPolicyError) || safeInstanceOf(error, DmlAuditInputError))
       return OUTCOMES.invalid;
     if (safeInstanceOf(error, DmlMetadataError)) return OUTCOMES.incompatible;
-    if (safeInstanceOf(error, DmlDisabledError)) return OUTCOMES.disabled;
     if (safeInstanceOf(error, DmlDriverError)) {
       const classification = classifyDmlDriverCode((error as DmlDriverError).driverCode);
       return classification === undefined ? OUTCOMES.failed : OUTCOMES[classification];

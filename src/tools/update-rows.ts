@@ -33,7 +33,7 @@ type UpdateRowsInput = Readonly<{
   reason: string;
 }>;
 
-type NormalizedUpdateRowsInput = Readonly<{
+export type NormalizedUpdateRowsInput = Readonly<{
   target: DmlTarget;
   values: DmlRow;
   filters: readonly DmlFilter[];
@@ -201,7 +201,6 @@ function updateRowsOutputJsonSchema(): Record<string, unknown> {
             enum: [
               'MYSQL_DML_INVALID_ARGUMENT',
               'MYSQL_DML_INCOMPATIBLE_OBJECT',
-              'MYSQL_DML_DISABLED',
               'MYSQL_DML_FAILED',
               'MYSQL_DML_OUTCOME_UNKNOWN',
               'MYSQL_CONSTRAINT_VIOLATION',
@@ -247,13 +246,10 @@ function invalidUpdateInput(): never {
   throw new DmlInputValidationError('invalid_value', 'input');
 }
 
-function normalizeInput(value: unknown): NormalizedUpdateRowsInput {
+export function normalizeUpdateRowsInput(value: unknown): NormalizedUpdateRowsInput {
   assertDmlPayloadSize(value, 'input');
-  if (
-    !isRecord(value) ||
-    Object.keys(value).length !== 6 ||
-    Object.keys(value).some((key) => !['schema', 'table', 'values', 'filters', 'limit', 'reason'].includes(key))
-  )
+  const fields = ['schema', 'table', 'values', 'filters', 'limit', 'reason'];
+  if (!isRecord(value) || Object.keys(value).length !== fields.length || Object.keys(value).some((key) => !fields.includes(key)))
     invalidUpdateInput();
   const snapshot = structuredClone(value) as Record<string, unknown>;
   const target = normalizeDmlTarget({ schema: snapshot.schema, table: snapshot.table, reason: snapshot.reason }, 'input');
@@ -279,14 +275,14 @@ export function registerUpdateRowsTool(server: McpServer, mysql: ConnectionLayer
     {
       title: 'Update selected rows in a MySQL table',
       description:
-        'Updates bounded selected rows in one validated MySQL base table using one prepared statement. The operation is audited and requires DML opt-in.',
+        'Updates bounded selected rows in one validated MySQL base table using one prepared statement. The operation is audited and executes directly with the supplied structured input.',
       inputSchema: updateRowsInputSchema,
       outputSchema: updateRowsOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
       try {
-        const normalized = normalizeInput(input);
+        const normalized = normalizeUpdateRowsInput(input);
         const metadata = await validateDmlMetadata(mysql, normalized.target.schema, normalized.target.table, Object.keys(normalized.values), {
           operation: 'update',
         });

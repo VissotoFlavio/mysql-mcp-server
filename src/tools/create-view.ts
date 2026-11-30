@@ -16,7 +16,6 @@ type CreateViewResult = Readonly<{
 type CreateViewError = Readonly<{ code: string; message: string; retryAdvice?: 'VERIFY_STATE_BEFORE_RETRYING' }>;
 const CREATE_VIEW_ERROR_CODES = [
   'MYSQL_DDL_INVALID_ARGUMENT',
-  'MYSQL_DDL_DISABLED',
   'MYSQL_DDL_FAILED',
   'MYSQL_DDL_OUTCOME_UNKNOWN',
   'MYSQL_DDL_PERMISSION_DENIED',

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 import type { RowDataPacket } from 'mysql2';
 
@@ -7,31 +7,30 @@ import type { AlterTableDropColumnInput } from '../tools/alter-table-drop-column
 import type { AlterTableDropForeignKeyInput } from '../tools/alter-table-drop-foreign-key-input.js';
 import type { AlterTableModifyColumnDefinition, AlterTableModifyColumnInput } from '../tools/alter-table-modify-column-input.js';
 import type { CreateTableColumnType } from '../tools/create-table-input.js';
-import { dropSchemaMetadataRevision, type DropSchemaInput } from '../tools/drop-schema-input.js';
-import { dropTableMetadataRevision, type DropTableInput } from '../tools/drop-table-input.js';
-import { truncateTableMetadataRevision, type TruncateTableInput } from '../tools/truncate-table-input.js';
+import type { DropSchemaInput } from '../tools/drop-schema-input.js';
+import type { DropTableInput } from '../tools/drop-table-input.js';
+import type { TruncateTableInput } from '../tools/truncate-table-input.js';
 
 import type { ConnectionLayer } from './pool.js';
 
 export const MAX_METADATA_RESULTS = 100;
 const MAX_INDEX_METADATA_RESULTS = 1024;
-const TABLE_METADATA_ATTESTATION_TTL_MS = 5 * 60 * 1000;
-const MAX_TABLE_METADATA_ATTESTATIONS = 2048;
-const tableMetadataAttestations = new Map<string, Readonly<{ schema: string; table: string; fingerprint: string; expiresAt: number }>>();
 const tableMetadataFingerprints = new WeakMap<object, string>();
 const tableMetadataShapeFingerprints = new WeakMap<object, string>();
 const tableMetadataIdentities = new WeakMap<object, string>();
 const tableMetadataCompleteness = new WeakMap<object, boolean>();
-const SCHEMA_METADATA_ATTESTATION_TTL_MS = 5 * 60 * 1000;
-const MAX_SCHEMA_METADATA_ATTESTATIONS = 2048;
-type SchemaMetadataAttestation = Readonly<{ schema: string; fingerprint: string; expiresAt: number }>;
-type SchemaMetadataScope = object;
-const schemaMetadataAttestations = new WeakMap<SchemaMetadataScope, Map<string, SchemaMetadataAttestation>>();
-const schemaMetadataRevisionBySchema = new WeakMap<SchemaMetadataScope, Map<string, string>>();
 
 const LIST_SCHEMAS_SQL = `
   SELECT SCHEMA_NAME AS schemaName
   FROM information_schema.SCHEMATA
+  ORDER BY SCHEMA_NAME ASC
+  LIMIT ?
+`;
+
+const LIST_SCHEMAS_AFTER_SQL = `
+  SELECT SCHEMA_NAME AS schemaName
+  FROM information_schema.SCHEMATA
+  WHERE SCHEMA_NAME > ?
   ORDER BY SCHEMA_NAME ASC
   LIMIT ?
 `;
@@ -49,45 +48,19 @@ const VALIDATE_DROP_SCHEMA_METADATA_SQL = `
   WHERE SCHEMA_NAME = ?
   LIMIT 2
 `;
-const VALIDATE_DROP_SCHEMA_TABLES_SQL = `
-  SELECT tables.TABLE_NAME AS objectName,
-         tables.TABLE_TYPE AS objectType,
-         tables.ENGINE AS engine,
-         tables.CREATE_TIME AS creationIdentity,
-         innodbTables.TABLE_ID AS durableIdentity
-  FROM information_schema.TABLES AS tables
-  LEFT JOIN information_schema.INNODB_TABLES AS innodbTables
-    ON innodbTables.NAME = CONCAT(tables.TABLE_SCHEMA, '/', tables.TABLE_NAME)
-  WHERE tables.TABLE_SCHEMA = ?
-  ORDER BY tables.TABLE_NAME ASC
-  LIMIT ?
-`;
-const VALIDATE_DROP_SCHEMA_ROUTINES_SQL = `
-  SELECT ROUTINE_NAME AS objectName, CREATED AS creationIdentity
-  FROM information_schema.ROUTINES
-  WHERE ROUTINE_SCHEMA = ?
-  ORDER BY ROUTINE_NAME ASC
-  LIMIT ?
-`;
-const VALIDATE_DROP_SCHEMA_EVENTS_SQL = `
-  SELECT EVENT_NAME AS objectName, CREATED AS creationIdentity
-  FROM information_schema.EVENTS
-  WHERE EVENT_SCHEMA = ?
-  ORDER BY EVENT_NAME ASC
-  LIMIT ?
-`;
-const VALIDATE_DROP_SCHEMA_TRIGGERS_SQL = `
-  SELECT TRIGGER_NAME AS objectName, CREATED AS creationIdentity
-  FROM information_schema.TRIGGERS
-  WHERE TRIGGER_SCHEMA = ?
-  ORDER BY TRIGGER_NAME ASC
-  LIMIT ?
-`;
 
 const LIST_TABLES_SQL = `
   SELECT TABLE_SCHEMA AS schemaName, TABLE_NAME AS tableName, TABLE_TYPE AS tableType
   FROM information_schema.TABLES
   WHERE TABLE_SCHEMA = ?
+  ORDER BY TABLE_SCHEMA ASC, TABLE_NAME ASC
+  LIMIT ?
+`;
+
+const LIST_TABLES_AFTER_SQL = `
+  SELECT TABLE_SCHEMA AS schemaName, TABLE_NAME AS tableName, TABLE_TYPE AS tableType
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = ? AND TABLE_NAME > ?
   ORDER BY TABLE_SCHEMA ASC, TABLE_NAME ASC
   LIMIT ?
 `;
@@ -101,7 +74,12 @@ const DESCRIBE_TABLE_SQL = `
     columns.COLUMN_NAME AS columnName,
     columns.DATA_TYPE AS dataType,
     columns.IS_NULLABLE AS isNullable,
-    columns.COLUMN_KEY AS columnKey
+    columns.COLUMN_KEY AS columnKey,
+    columns.COLUMN_TYPE AS columnType,
+    columns.CHARACTER_SET_NAME AS characterSetName,
+    columns.COLLATION_NAME AS collationName,
+    columns.COLUMN_DEFAULT AS columnDefault,
+    columns.EXTRA AS extra
   FROM information_schema.TABLES AS tables
   INNER JOIN information_schema.COLUMNS AS columns
     ON columns.TABLE_SCHEMA = tables.TABLE_SCHEMA
@@ -109,6 +87,59 @@ const DESCRIBE_TABLE_SQL = `
   WHERE tables.TABLE_SCHEMA = ?
     AND tables.TABLE_NAME = ?
   ORDER BY columns.ORDINAL_POSITION ASC
+  LIMIT ?
+`;
+
+const INSPECT_TABLE_RELATIONS_TABLE_SQL = `
+  SELECT TABLE_SCHEMA AS schemaName, TABLE_NAME AS tableName, TABLE_TYPE AS tableType
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+  LIMIT 2
+`;
+
+const INSPECT_TABLE_SECONDARY_INDEXES_SQL = `
+  SELECT
+    INDEX_NAME AS indexName,
+    NON_UNIQUE AS nonUnique,
+    SEQ_IN_INDEX AS sequenceInIndex,
+    COLUMN_NAME AS columnName,
+    SUB_PART AS subPart,
+    COLLATION AS collation,
+    INDEX_TYPE AS indexType,
+    IS_VISIBLE AS isVisible
+  FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME <> 'PRIMARY'
+  ORDER BY INDEX_NAME ASC, SEQ_IN_INDEX ASC
+  LIMIT ?
+`;
+
+const INSPECT_TABLE_FOREIGN_KEYS_SQL = `
+  SELECT
+    keyColumns.CONSTRAINT_NAME AS constraintName,
+    keyColumns.TABLE_SCHEMA AS sourceSchemaName,
+    keyColumns.TABLE_NAME AS sourceTableName,
+    keyColumns.COLUMN_NAME AS sourceColumnName,
+    keyColumns.REFERENCED_TABLE_SCHEMA AS targetSchemaName,
+    keyColumns.REFERENCED_TABLE_NAME AS targetTableName,
+    keyColumns.REFERENCED_COLUMN_NAME AS targetColumnName,
+    keyColumns.ORDINAL_POSITION AS ordinalPosition,
+    referentialConstraints.UPDATE_RULE AS updateRule,
+    referentialConstraints.DELETE_RULE AS deleteRule
+  FROM information_schema.KEY_COLUMN_USAGE AS keyColumns
+  INNER JOIN information_schema.TABLE_CONSTRAINTS AS tableConstraints
+    ON tableConstraints.CONSTRAINT_SCHEMA = keyColumns.CONSTRAINT_SCHEMA
+    AND tableConstraints.TABLE_NAME = keyColumns.TABLE_NAME
+    AND tableConstraints.CONSTRAINT_NAME = keyColumns.CONSTRAINT_NAME
+  INNER JOIN information_schema.REFERENTIAL_CONSTRAINTS AS referentialConstraints
+    ON referentialConstraints.CONSTRAINT_SCHEMA = keyColumns.CONSTRAINT_SCHEMA
+    AND referentialConstraints.TABLE_NAME = keyColumns.TABLE_NAME
+    AND referentialConstraints.CONSTRAINT_NAME = keyColumns.CONSTRAINT_NAME
+  WHERE tableConstraints.CONSTRAINT_TYPE = 'FOREIGN KEY'
+    AND (
+      (keyColumns.TABLE_SCHEMA = ? AND keyColumns.TABLE_NAME = ?)
+      OR (keyColumns.REFERENCED_TABLE_SCHEMA = ? AND keyColumns.REFERENCED_TABLE_NAME = ?)
+    )
+  ORDER BY keyColumns.TABLE_SCHEMA ASC, keyColumns.TABLE_NAME ASC, keyColumns.CONSTRAINT_NAME ASC, keyColumns.ORDINAL_POSITION ASC
   LIMIT ?
 `;
 
@@ -479,14 +510,6 @@ interface SchemaRow extends RowDataPacket {
   readonly schemaName: string;
 }
 
-interface DropSchemaObjectRow extends RowDataPacket {
-  readonly objectName: string;
-  readonly objectType?: string;
-  readonly engine?: unknown;
-  readonly creationIdentity?: unknown;
-  readonly durableIdentity?: unknown;
-}
-
 interface TableRow extends RowDataPacket {
   readonly schemaName: string;
   readonly tableName: string;
@@ -499,6 +522,35 @@ interface TableDescriptionRow extends TableRow {
   readonly dataType: string;
   readonly isNullable: 'YES' | 'NO';
   readonly columnKey: string;
+  readonly columnType?: unknown;
+  readonly characterSetName?: unknown;
+  readonly collationName?: unknown;
+  readonly columnDefault?: unknown;
+  readonly extra?: unknown;
+}
+
+interface SecondaryIndexInspectionRow extends RowDataPacket {
+  readonly indexName: string;
+  readonly nonUnique: number;
+  readonly sequenceInIndex: number;
+  readonly columnName: string | null;
+  readonly subPart: number | null;
+  readonly collation: 'A' | 'D' | null;
+  readonly indexType: string;
+  readonly isVisible: 'YES' | 'NO';
+}
+
+interface ForeignKeyInspectionRow extends RowDataPacket {
+  readonly constraintName: string;
+  readonly sourceSchemaName: string;
+  readonly sourceTableName: string;
+  readonly sourceColumnName: string;
+  readonly targetSchemaName: string;
+  readonly targetTableName: string;
+  readonly targetColumnName: string;
+  readonly ordinalPosition: number;
+  readonly updateRule: string;
+  readonly deleteRule: string;
 }
 
 interface DmlMetadataRow extends TableDescriptionRow {
@@ -707,27 +759,15 @@ export interface SchemaMetadata {
   readonly schemaName: string;
 }
 
-export interface DropSchemaImpactGroup {
-  readonly count: number;
-  readonly names: readonly string[];
-}
-
-export interface DropSchemaImpact {
-  readonly tables: DropSchemaImpactGroup;
-  readonly views: DropSchemaImpactGroup;
-  readonly otherObjects: DropSchemaImpactGroup;
-}
-
-export interface DropSchemaPreflight {
-  readonly impact: DropSchemaImpact;
-  readonly metadataRevision: string;
-  readonly confirmation: string;
-}
-
 export interface TableMetadata {
   readonly schemaName: string;
   readonly tableName: string;
   readonly tableType: string;
+}
+
+export interface MetadataPage<T> {
+  readonly metadata: readonly T[];
+  readonly hasMore: boolean;
 }
 
 export interface ColumnMetadata {
@@ -737,10 +777,51 @@ export interface ColumnMetadata {
   readonly columnKey: string;
 }
 
+/** Bounded, non-secret column properties useful for schema planning. */
+export interface DescriptionColumnMetadata extends ColumnMetadata {
+  readonly columnType: string;
+  readonly characterSet: string | null;
+  readonly collation: string | null;
+  readonly isGenerated: boolean;
+  readonly isAutoIncrement: boolean;
+  /** True only when MySQL reports a non-NULL default; the default value is never returned. */
+  readonly hasNonNullDefault: boolean;
+}
+
 export interface TableDescription {
   readonly table: TableMetadata;
-  readonly columns: readonly ColumnMetadata[];
-  readonly metadataRevision: string;
+  readonly columns: readonly DescriptionColumnMetadata[];
+}
+
+export interface SecondaryIndexColumnMetadata {
+  readonly columnName: string | null;
+  readonly isExpression: boolean;
+  readonly prefixLength: number | null;
+  readonly sortDirection: 'ASC' | 'DESC' | null;
+}
+
+export interface SecondaryIndexMetadata {
+  readonly name: string;
+  readonly unique: boolean;
+  readonly type: 'BTREE' | 'FULLTEXT' | 'HASH' | 'SPATIAL';
+  readonly visible: boolean;
+  readonly columns: readonly SecondaryIndexColumnMetadata[];
+}
+
+export interface ForeignKeyRelationshipMetadata {
+  readonly name: string;
+  readonly direction: 'inbound' | 'outbound';
+  readonly source: Readonly<{ schemaName: string; tableName: string }>;
+  readonly target: Readonly<{ schemaName: string; tableName: string }>;
+  readonly columns: readonly Readonly<{ sourceColumnName: string; targetColumnName: string }>[];
+  readonly onDelete: 'CASCADE' | 'NO ACTION' | 'RESTRICT' | 'SET NULL';
+  readonly onUpdate: 'CASCADE' | 'NO ACTION' | 'RESTRICT' | 'SET NULL';
+}
+
+export interface TableRelations {
+  readonly table: TableMetadata;
+  readonly secondaryIndexes: readonly SecondaryIndexMetadata[];
+  readonly foreignKeys: readonly ForeignKeyRelationshipMetadata[];
 }
 
 export interface DmlColumnMetadata extends ColumnMetadata {
@@ -758,6 +839,31 @@ export interface DmlTableMetadata {
 
 export interface DmlMetadataOptions {
   readonly operation?: 'insert' | 'update' | 'delete';
+}
+
+/** Produces a deterministic revision for the structural metadata that governs a DML target. */
+export function createDmlMetadataRevision(metadata: DmlTableMetadata): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        table: metadata.table,
+        columns: metadata.columns.map(
+          ({ columnName, dataType, isNullable, columnKey, ordinalPosition, isGenerated, isAutoIncrement, isVisible }) => ({
+            columnName,
+            dataType,
+            isNullable,
+            columnKey,
+            ordinalPosition,
+            isGenerated,
+            isAutoIncrement,
+            isVisible,
+          }),
+        ),
+        primaryKey: metadata.primaryKey,
+      }),
+      'utf8',
+    )
+    .digest('hex');
 }
 
 export class DmlMetadataError extends Error {
@@ -1049,25 +1155,47 @@ function queryOptions(mysql: ConnectionLayer, sql: string): Readonly<{ sql: stri
   return Object.freeze({ ...mysql.queryOptions(), sql });
 }
 
-export async function listAccessibleSchemas(mysql: ConnectionLayer): Promise<readonly SchemaMetadata[]> {
-  const [rows] = await mysql.query<SchemaRow[]>(queryOptions(mysql, LIST_SCHEMAS_SQL), [MAX_METADATA_RESULTS]);
-  return rows.slice(0, MAX_METADATA_RESULTS).map(({ schemaName }) => ({ schemaName }));
+export async function listAccessibleSchemaPage(mysql: ConnectionLayer, afterSchema?: string): Promise<MetadataPage<SchemaMetadata>> {
+  const [rows] =
+    afterSchema === undefined
+      ? await mysql.query<SchemaRow[]>(queryOptions(mysql, LIST_SCHEMAS_SQL), [MAX_METADATA_RESULTS + 1])
+      : await mysql.query<SchemaRow[]>(queryOptions(mysql, LIST_SCHEMAS_AFTER_SQL), [afterSchema, MAX_METADATA_RESULTS + 1]);
+  return Object.freeze({
+    metadata: rows.slice(0, MAX_METADATA_RESULTS).map(({ schemaName }) => ({ schemaName })),
+    hasMore: rows.length > MAX_METADATA_RESULTS,
+  });
 }
 
-export async function listAccessibleTables(mysql: ConnectionLayer, schema: string): Promise<readonly TableMetadata[]> {
-  const [rows] = await mysql.query<TableRow[]>(queryOptions(mysql, LIST_TABLES_SQL), [schema, MAX_METADATA_RESULTS]);
-  return rows.slice(0, MAX_METADATA_RESULTS).map(({ schemaName, tableName, tableType }) => ({ schemaName, tableName, tableType }));
+export async function listAccessibleSchemas(mysql: ConnectionLayer, afterSchema?: string): Promise<readonly SchemaMetadata[]> {
+  return (await listAccessibleSchemaPage(mysql, afterSchema)).metadata;
+}
+
+export async function listAccessibleTablePage(mysql: ConnectionLayer, schema: string, afterTable?: string): Promise<MetadataPage<TableMetadata>> {
+  const [rows] =
+    afterTable === undefined
+      ? await mysql.query<TableRow[]>(queryOptions(mysql, LIST_TABLES_SQL), [schema, MAX_METADATA_RESULTS + 1])
+      : await mysql.query<TableRow[]>(queryOptions(mysql, LIST_TABLES_AFTER_SQL), [schema, afterTable, MAX_METADATA_RESULTS + 1]);
+  return Object.freeze({
+    metadata: rows.slice(0, MAX_METADATA_RESULTS).map(({ schemaName, tableName, tableType }) => ({ schemaName, tableName, tableType })),
+    hasMore: rows.length > MAX_METADATA_RESULTS,
+  });
+}
+
+export async function listAccessibleTables(mysql: ConnectionLayer, schema: string, afterTable?: string): Promise<readonly TableMetadata[]> {
+  return (await listAccessibleTablePage(mysql, schema, afterTable)).metadata;
 }
 
 /** Creates a stable, non-secret fingerprint for the bounded table description. */
-export function createTableMetadataRevision(description: Readonly<{ table: TableMetadata; columns: readonly ColumnMetadata[] }>): string {
+export function createTableMetadataRevision(
+  description: Readonly<{ table: TableMetadata; columns: readonly (ColumnMetadata | DescriptionColumnMetadata)[] }>,
+): string {
   return createHash('sha256')
     .update(JSON.stringify({ table: description.table, columns: description.columns }), 'utf8')
     .digest('hex');
 }
 
 function createTableMetadataFingerprint(
-  description: Readonly<{ table: TableMetadata; columns: readonly ColumnMetadata[] }>,
+  description: Readonly<{ table: TableMetadata; columns: readonly (ColumnMetadata | DescriptionColumnMetadata)[] }>,
   createTime: string | Date | null | undefined,
 ): string {
   return createHash('sha256')
@@ -1099,35 +1227,7 @@ function validTableCreateTime(value: unknown): value is string | Date {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-function issueTableMetadataAttestation(schema: string, table: string, fingerprint: string): string {
-  const now = Date.now();
-  for (const [revision, attestation] of tableMetadataAttestations) {
-    if (attestation.expiresAt <= now) tableMetadataAttestations.delete(revision);
-  }
-  if (tableMetadataAttestations.size >= MAX_TABLE_METADATA_ATTESTATIONS) throw new Error('Metadata attestation capacity is exhausted.');
-  const revision = randomBytes(32).toString('hex');
-  tableMetadataAttestations.set(revision, Object.freeze({ schema, table, fingerprint, expiresAt: now + TABLE_METADATA_ATTESTATION_TTL_MS }));
-  return revision;
-}
-
-function getTableMetadataAttestation(
-  revision: string,
-): Readonly<{ schema: string; table: string; fingerprint: string; expiresAt: number }> | undefined {
-  const attestation = tableMetadataAttestations.get(revision);
-  if (attestation === undefined) return undefined;
-  if (attestation.expiresAt <= Date.now()) {
-    tableMetadataAttestations.delete(revision);
-    return undefined;
-  }
-  return attestation;
-}
-
-export async function describeAccessibleTable(
-  mysql: ConnectionLayer,
-  schema: string,
-  table: string,
-  issueAttestation = false,
-): Promise<TableDescription | undefined> {
+export async function describeAccessibleTable(mysql: ConnectionLayer, schema: string, table: string): Promise<TableDescription | undefined> {
   const [rows] = await mysql.query<TableDescriptionRow[]>(queryOptions(mysql, DESCRIBE_TABLE_SQL), [schema, table, MAX_METADATA_RESULTS + 1]);
   const boundedRows = rows.slice(0, MAX_METADATA_RESULTS);
   const firstRow = boundedRows[0];
@@ -1142,12 +1242,21 @@ export async function describeAccessibleTable(
       tableName: firstRow.tableName,
       tableType: firstRow.tableType,
     },
-    columns: boundedRows.map(({ columnName, dataType, isNullable, columnKey }) => ({
-      columnName,
-      dataType,
-      isNullable: isNullable === 'YES',
-      columnKey,
-    })),
+    columns: boundedRows.map((row) => {
+      const extra = typeof row.extra === 'string' ? row.extra : '';
+      return {
+        columnName: row.columnName,
+        dataType: row.dataType,
+        isNullable: row.isNullable === 'YES',
+        columnKey: row.columnKey,
+        columnType: typeof row.columnType === 'string' && row.columnType.length > 0 ? row.columnType : row.dataType,
+        characterSet: typeof row.characterSetName === 'string' ? row.characterSetName : null,
+        collation: typeof row.collationName === 'string' ? row.collationName : null,
+        isGenerated: /\bGENERATED\b/u.test(extra),
+        isAutoIncrement: /\bAUTO_INCREMENT\b/u.test(extra),
+        hasNonNullDefault: row.columnDefault !== null && row.columnDefault !== undefined,
+      };
+    }),
   };
   const hasValidIdentity = validTableCreateTime(firstRow.createTime);
   const hasValidColumnMetadata = boundedRows.every(
@@ -1160,18 +1269,242 @@ export async function describeAccessibleTable(
       typeof row.columnKey === 'string',
   );
   const fingerprint = hasValidIdentity ? createTableMetadataFingerprint(description, firstRow.createTime) : '';
-  const result = Object.freeze({
-    ...description,
-    metadataRevision:
-      issueAttestation && rows.length <= MAX_METADATA_RESULTS && hasValidIdentity && hasValidColumnMetadata
-        ? issueTableMetadataAttestation(schema, table, fingerprint)
-        : createTableMetadataRevision(description),
-  });
+  const result = Object.freeze(description);
   tableMetadataFingerprints.set(result, fingerprint);
   tableMetadataShapeFingerprints.set(result, createTableMetadataRevision(description));
   tableMetadataCompleteness.set(result, rows.length <= MAX_METADATA_RESULTS && hasValidIdentity && hasValidColumnMetadata);
   if (hasValidIdentity) tableMetadataIdentities.set(result, String(firstRow.createTime));
   return result;
+}
+
+const RELATIONSHIP_INDEX_TYPES = new Set(['BTREE', 'FULLTEXT', 'HASH', 'SPATIAL']);
+const RELATIONSHIP_ACTIONS = new Set(['CASCADE', 'NO ACTION', 'RESTRICT', 'SET NULL']);
+
+function isSafeMetadataIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 64 && !/[\p{Cc}\p{Cf}]/u.test(value);
+}
+
+function relationMetadataError(): Error {
+  return new Error('The relational metadata result was invalid.');
+}
+
+function normalizeSecondaryIndexes(rows: readonly SecondaryIndexInspectionRow[]): readonly SecondaryIndexMetadata[] {
+  type IndexEntry = {
+    readonly name: string;
+    readonly unique: boolean;
+    readonly type: SecondaryIndexMetadata['type'];
+    readonly visible: boolean;
+    readonly columns: Array<
+      Readonly<{
+        ordinal: number;
+        columnName: string | null;
+        isExpression: boolean;
+        prefixLength: number | null;
+        sortDirection: 'ASC' | 'DESC' | null;
+      }>
+    >;
+  };
+  const indexes = new Map<string, IndexEntry>();
+
+  for (const row of rows) {
+    if (
+      typeof row !== 'object' ||
+      row === null ||
+      !isSafeMetadataIdentifier(row.indexName) ||
+      row.indexName === 'PRIMARY' ||
+      (row.nonUnique !== 0 && row.nonUnique !== 1) ||
+      !Number.isSafeInteger(row.sequenceInIndex) ||
+      row.sequenceInIndex < 1 ||
+      (row.columnName !== null && !isSafeMetadataIdentifier(row.columnName)) ||
+      (row.subPart !== null && (!Number.isSafeInteger(row.subPart) || row.subPart < 1 || row.subPart > 3_072)) ||
+      ![null, 'A', 'D'].includes(row.collation) ||
+      !RELATIONSHIP_INDEX_TYPES.has(row.indexType) ||
+      !['YES', 'NO'].includes(row.isVisible)
+    )
+      throw relationMetadataError();
+
+    const indexType = row.indexType as SecondaryIndexMetadata['type'];
+    const entry = indexes.get(row.indexName);
+    if (entry === undefined) {
+      indexes.set(row.indexName, {
+        name: row.indexName,
+        unique: row.nonUnique === 0,
+        type: indexType,
+        visible: row.isVisible === 'YES',
+        columns: [
+          {
+            ordinal: row.sequenceInIndex,
+            columnName: row.columnName,
+            isExpression: row.columnName === null,
+            prefixLength: row.subPart,
+            sortDirection: row.collation === 'A' ? 'ASC' : row.collation === 'D' ? 'DESC' : null,
+          },
+        ],
+      });
+      continue;
+    }
+    if (entry.unique !== (row.nonUnique === 0) || entry.type !== indexType || entry.visible !== (row.isVisible === 'YES'))
+      throw relationMetadataError();
+    entry.columns.push({
+      ordinal: row.sequenceInIndex,
+      columnName: row.columnName,
+      isExpression: row.columnName === null,
+      prefixLength: row.subPart,
+      sortDirection: row.collation === 'A' ? 'ASC' : row.collation === 'D' ? 'DESC' : null,
+    });
+  }
+
+  return Object.freeze(
+    [...indexes.values()].map((index) => {
+      const columns = [...index.columns].sort((left, right) => left.ordinal - right.ordinal);
+      if (columns.some((column, position) => column.ordinal !== position + 1)) throw relationMetadataError();
+      return Object.freeze({
+        name: index.name,
+        unique: index.unique,
+        type: index.type,
+        visible: index.visible,
+        columns: Object.freeze(
+          columns.map(({ columnName, isExpression, prefixLength, sortDirection }) =>
+            Object.freeze({ columnName, isExpression, prefixLength, sortDirection }),
+          ),
+        ),
+      });
+    }),
+  );
+}
+
+function normalizeForeignKeys(rows: readonly ForeignKeyInspectionRow[], schema: string, table: string): readonly ForeignKeyRelationshipMetadata[] {
+  type ForeignKeyEntry = {
+    readonly name: string;
+    readonly direction: ForeignKeyRelationshipMetadata['direction'];
+    readonly source: Readonly<{ schemaName: string; tableName: string }>;
+    readonly target: Readonly<{ schemaName: string; tableName: string }>;
+    readonly onDelete: ForeignKeyRelationshipMetadata['onDelete'];
+    readonly onUpdate: ForeignKeyRelationshipMetadata['onUpdate'];
+    readonly columns: Array<Readonly<{ ordinal: number; sourceColumnName: string; targetColumnName: string }>>;
+  };
+  const foreignKeys = new Map<string, ForeignKeyEntry>();
+
+  for (const row of rows) {
+    if (
+      typeof row !== 'object' ||
+      row === null ||
+      !isSafeMetadataIdentifier(row.constraintName) ||
+      !isSafeMetadataIdentifier(row.sourceSchemaName) ||
+      !isSafeMetadataIdentifier(row.sourceTableName) ||
+      !isSafeMetadataIdentifier(row.sourceColumnName) ||
+      !isSafeMetadataIdentifier(row.targetSchemaName) ||
+      !isSafeMetadataIdentifier(row.targetTableName) ||
+      !isSafeMetadataIdentifier(row.targetColumnName) ||
+      !Number.isSafeInteger(row.ordinalPosition) ||
+      row.ordinalPosition < 1 ||
+      !RELATIONSHIP_ACTIONS.has(row.deleteRule) ||
+      !RELATIONSHIP_ACTIONS.has(row.updateRule)
+    )
+      throw relationMetadataError();
+
+    const outbound = row.sourceSchemaName === schema && row.sourceTableName === table;
+    const inbound = row.targetSchemaName === schema && row.targetTableName === table;
+    if (!outbound && !inbound) throw relationMetadataError();
+    const direction: ForeignKeyRelationshipMetadata['direction'] = outbound ? 'outbound' : 'inbound';
+    const onDelete = row.deleteRule as ForeignKeyRelationshipMetadata['onDelete'];
+    const onUpdate = row.updateRule as ForeignKeyRelationshipMetadata['onUpdate'];
+    const key = `${row.sourceSchemaName}\u0000${row.sourceTableName}\u0000${row.constraintName}`;
+    const source = Object.freeze({ schemaName: row.sourceSchemaName, tableName: row.sourceTableName });
+    const target = Object.freeze({ schemaName: row.targetSchemaName, tableName: row.targetTableName });
+    const entry = foreignKeys.get(key);
+    if (entry === undefined) {
+      foreignKeys.set(key, {
+        name: row.constraintName,
+        direction,
+        source,
+        target,
+        onDelete,
+        onUpdate,
+        columns: [{ ordinal: row.ordinalPosition, sourceColumnName: row.sourceColumnName, targetColumnName: row.targetColumnName }],
+      });
+      continue;
+    }
+    if (
+      entry.direction !== direction ||
+      entry.source.schemaName !== source.schemaName ||
+      entry.source.tableName !== source.tableName ||
+      entry.target.schemaName !== target.schemaName ||
+      entry.target.tableName !== target.tableName ||
+      entry.onDelete !== onDelete ||
+      entry.onUpdate !== onUpdate
+    )
+      throw relationMetadataError();
+    entry.columns.push({ ordinal: row.ordinalPosition, sourceColumnName: row.sourceColumnName, targetColumnName: row.targetColumnName });
+  }
+
+  return Object.freeze(
+    [...foreignKeys.values()].map((foreignKey) => {
+      const columns = [...foreignKey.columns].sort((left, right) => left.ordinal - right.ordinal);
+      if (columns.some((column, position) => column.ordinal !== position + 1)) throw relationMetadataError();
+      return Object.freeze({
+        name: foreignKey.name,
+        direction: foreignKey.direction,
+        source: foreignKey.source,
+        target: foreignKey.target,
+        columns: Object.freeze(columns.map(({ sourceColumnName, targetColumnName }) => Object.freeze({ sourceColumnName, targetColumnName }))),
+        onDelete: foreignKey.onDelete,
+        onUpdate: foreignKey.onUpdate,
+      });
+    }),
+  );
+}
+
+/** Reads bounded secondary-index and foreign-key metadata for one accessible table or view. */
+export async function inspectAccessibleTableRelations(mysql: ConnectionLayer, schema: string, table: string): Promise<TableRelations | undefined> {
+  let tables: TableRow[];
+  try {
+    [tables] = await mysql.query<TableRow[]>(queryOptions(mysql, INSPECT_TABLE_RELATIONS_TABLE_SQL), [schema, table]);
+  } catch {
+    throw relationMetadataError();
+  }
+  if (!Array.isArray(tables)) throw relationMetadataError();
+  if (tables.length === 0) return undefined;
+  const target = tables[0];
+  if (
+    tables.length !== 1 ||
+    typeof target !== 'object' ||
+    target === null ||
+    target.schemaName !== schema ||
+    target.tableName !== table ||
+    !['BASE TABLE', 'VIEW', 'SYSTEM VIEW'].includes(target.tableType)
+  )
+    throw relationMetadataError();
+
+  let indexRows: SecondaryIndexInspectionRow[];
+  let foreignKeyRows: ForeignKeyInspectionRow[];
+  try {
+    [[indexRows], [foreignKeyRows]] = await Promise.all([
+      mysql.query<SecondaryIndexInspectionRow[]>(queryOptions(mysql, INSPECT_TABLE_SECONDARY_INDEXES_SQL), [schema, table, MAX_METADATA_RESULTS + 1]),
+      mysql.query<ForeignKeyInspectionRow[]>(queryOptions(mysql, INSPECT_TABLE_FOREIGN_KEYS_SQL), [
+        schema,
+        table,
+        schema,
+        table,
+        MAX_METADATA_RESULTS + 1,
+      ]),
+    ]);
+  } catch {
+    throw relationMetadataError();
+  }
+  if (
+    !Array.isArray(indexRows) ||
+    !Array.isArray(foreignKeyRows) ||
+    indexRows.length > MAX_METADATA_RESULTS ||
+    foreignKeyRows.length > MAX_METADATA_RESULTS
+  )
+    throw relationMetadataError();
+
+  return Object.freeze({
+    table: Object.freeze({ schemaName: target.schemaName, tableName: target.tableName, tableType: target.tableType }),
+    secondaryIndexes: normalizeSecondaryIndexes(indexRows),
+    foreignKeys: normalizeForeignKeys(foreignKeyRows, schema, table),
+  });
 }
 
 /** @internal Reads structural metadata for one DML operation; callers must invoke this for every operation. */
@@ -1579,177 +1912,21 @@ function dropSchemaMetadataError(code: DropSchemaMetadataCode): DropSchemaMetada
   );
 }
 
-function metadataAttestationScope(mysql: ConnectionLayer): SchemaMetadataScope {
-  return mysql.metadataAttestationScope ?? mysql;
-}
-
-function schemaMetadataMaps(scope: SchemaMetadataScope): Readonly<{
-  attestations: Map<string, SchemaMetadataAttestation>;
-  revisionsBySchema: Map<string, string>;
-}> {
-  let attestations = schemaMetadataAttestations.get(scope);
-  if (attestations === undefined) {
-    attestations = new Map();
-    schemaMetadataAttestations.set(scope, attestations);
-  }
-  let revisionsBySchema = schemaMetadataRevisionBySchema.get(scope);
-  if (revisionsBySchema === undefined) {
-    revisionsBySchema = new Map();
-    schemaMetadataRevisionBySchema.set(scope, revisionsBySchema);
-  }
-  return { attestations, revisionsBySchema };
-}
-
-function issueSchemaMetadataAttestation(scope: SchemaMetadataScope, schema: string, fingerprint: string): string {
-  const { attestations, revisionsBySchema } = schemaMetadataMaps(scope);
-  const now = Date.now();
-  for (const [revision, attestation] of attestations) {
-    if (attestation.expiresAt <= now) {
-      attestations.delete(revision);
-      if (revisionsBySchema.get(attestation.schema) === revision) revisionsBySchema.delete(attestation.schema);
-    }
-  }
-  const previousRevision = revisionsBySchema.get(schema);
-  if (previousRevision !== undefined) {
-    const previous = attestations.get(previousRevision);
-    if (previous !== undefined && previous.fingerprint === fingerprint && previous.expiresAt > now) return previousRevision;
-    attestations.delete(previousRevision);
-    revisionsBySchema.delete(schema);
-  }
-  if (attestations.size >= MAX_SCHEMA_METADATA_ATTESTATIONS) throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
-  const revision = randomBytes(32).toString('hex');
-  attestations.set(revision, Object.freeze({ schema, fingerprint, expiresAt: now + SCHEMA_METADATA_ATTESTATION_TTL_MS }));
-  revisionsBySchema.set(schema, revision);
-  return revision;
-}
-
-function getSchemaMetadataAttestation(scope: SchemaMetadataScope, revision: string): SchemaMetadataAttestation | undefined {
-  const { attestations, revisionsBySchema } = schemaMetadataMaps(scope);
-  const attestation = attestations.get(revision);
-  if (attestation === undefined) return undefined;
-  if (attestation.expiresAt <= Date.now()) {
-    attestations.delete(revision);
-    if (revisionsBySchema.get(attestation.schema) === revision) revisionsBySchema.delete(attestation.schema);
-    return undefined;
-  }
-  return attestation;
-}
-
-function validDropSchemaObjectRows(rows: unknown, allowType: boolean): rows is readonly DropSchemaObjectRow[] {
-  if (!Array.isArray(rows) || rows.length > MAX_METADATA_RESULTS) return false;
-  return rows.every((row) => {
-    if (
-      typeof row !== 'object' ||
-      row === null ||
-      !isNonEmptyString((row as DropSchemaObjectRow).objectName) ||
-      !validDropSchemaCreationIdentity((row as DropSchemaObjectRow).creationIdentity)
-    )
-      return false;
-    if (!allowType) return true;
-    const objectType = (row as DropSchemaObjectRow).objectType;
-    return objectType === 'BASE TABLE' || objectType === 'VIEW' || objectType === 'SYSTEM VIEW';
-  });
-}
-
-function validDropSchemaCreationIdentity(value: unknown): value is string | Date {
-  if (value instanceof Date) return Number.isFinite(value.getTime());
-  return typeof value === 'string' && value.length <= 128 && value.trim().length > 0 && !/[\p{Cc}\p{Cf}]/u.test(value);
-}
-
-function normalizeDropSchemaCreationIdentity(value: string | Date): string {
-  return value instanceof Date ? value.toISOString() : value;
-}
-
-function normalizeDropSchemaDurableIdentity(value: unknown): string | undefined {
-  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
-  if (typeof value !== 'string' || !/^\d+$/u.test(value)) return undefined;
-  const normalized = Number(value);
-  return Number.isSafeInteger(normalized) && normalized > 0 ? String(normalized) : undefined;
-}
-
-async function readDropSchemaMetadata(mysql: ConnectionLayer, schema: string): Promise<Readonly<{ impact: DropSchemaImpact; fingerprint: string }>> {
+/** Validates that the named schema is visible to the connected MySQL account before one DROP SCHEMA attempt. */
+async function readDropSchemaMetadata(mysql: ConnectionLayer, schema: string): Promise<void> {
   let schemas: SchemaRow[];
-  let tables: DropSchemaObjectRow[];
-  let routines: DropSchemaObjectRow[];
-  let events: DropSchemaObjectRow[];
-  let triggers: DropSchemaObjectRow[];
   try {
-    [schemas, tables, routines, events, triggers] = await Promise.all([
-      mysql.query<SchemaRow[]>(queryOptions(mysql, VALIDATE_DROP_SCHEMA_METADATA_SQL), [schema]),
-      mysql.query<DropSchemaObjectRow[]>(queryOptions(mysql, VALIDATE_DROP_SCHEMA_TABLES_SQL), [schema, MAX_METADATA_RESULTS + 1]),
-      mysql.query<DropSchemaObjectRow[]>(queryOptions(mysql, VALIDATE_DROP_SCHEMA_ROUTINES_SQL), [schema, MAX_METADATA_RESULTS + 1]),
-      mysql.query<DropSchemaObjectRow[]>(queryOptions(mysql, VALIDATE_DROP_SCHEMA_EVENTS_SQL), [schema, MAX_METADATA_RESULTS + 1]),
-      mysql.query<DropSchemaObjectRow[]>(queryOptions(mysql, VALIDATE_DROP_SCHEMA_TRIGGERS_SQL), [schema, MAX_METADATA_RESULTS + 1]),
-    ]).then(
-      (results) =>
-        results.map(([rows]) => rows) as [SchemaRow[], DropSchemaObjectRow[], DropSchemaObjectRow[], DropSchemaObjectRow[], DropSchemaObjectRow[]],
-    );
+    [schemas] = await mysql.query<SchemaRow[]>(queryOptions(mysql, VALIDATE_DROP_SCHEMA_METADATA_SQL), [schema]);
   } catch {
     throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
   }
   if (!Array.isArray(schemas) || schemas.length !== 1 || typeof schemas[0] !== 'object' || schemas[0] === null || schemas[0].schemaName !== schema)
     throw dropSchemaMetadataError('MYSQL_DDL_SCHEMA_INVALID');
-  if (
-    !validDropSchemaObjectRows(tables, true) ||
-    !validDropSchemaObjectRows(routines, false) ||
-    !validDropSchemaObjectRows(events, false) ||
-    !validDropSchemaObjectRows(triggers, false)
-  )
-    throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
-  if (routines.length > 0 || events.length > 0 || triggers.length > 0 || tables.some((row) => row.objectType !== 'BASE TABLE'))
-    throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
-  const baseTables = tables;
-  if (
-    baseTables.length === 0 ||
-    baseTables.some((row) => row.engine !== 'InnoDB' || normalizeDropSchemaDurableIdentity(row.durableIdentity) === undefined)
-  )
-    throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
-
-  const tableNames = baseTables.map((row) => row.objectName);
-  const impact: DropSchemaImpact = Object.freeze({
-    tables: Object.freeze({ count: tableNames.length, names: Object.freeze(tableNames) }),
-    views: Object.freeze({ count: 0, names: Object.freeze([] as string[]) }),
-    otherObjects: Object.freeze({ count: 0, names: Object.freeze([] as string[]) }),
-  });
-  const objectIdentities = [
-    ...baseTables.map((row) => ({
-      kind: 'table',
-      name: row.objectName,
-      type: row.objectType,
-      identity: normalizeDropSchemaCreationIdentity(row.creationIdentity as string | Date),
-      durableIdentity: normalizeDropSchemaDurableIdentity(row.durableIdentity),
-    })),
-  ];
-  const fingerprint = createHash('sha256').update(JSON.stringify({ impact, objectIdentities }), 'utf8').digest('hex');
-  return Object.freeze({ impact, fingerprint });
-}
-
-/** Reads bounded, sanitized impact metadata and issues a short-lived confirmation. */
-export async function inspectDropSchemaMetadata(mysql: ConnectionLayer, schema: string): Promise<DropSchemaPreflight> {
-  const { impact, fingerprint } = await readDropSchemaMetadata(mysql, schema);
-  const metadataRevision = issueSchemaMetadataAttestation(metadataAttestationScope(mysql), schema, fingerprint);
-  return Object.freeze({ impact, metadataRevision, confirmation: `DROP_SCHEMA:${metadataRevision}` });
 }
 
 /** Rechecks the target snapshot before one DROP SCHEMA attempt. */
-export async function validateDropSchemaMetadata(mysql: ConnectionLayer, input: DropSchemaInput): Promise<Readonly<{ metadataRevision: string }>> {
-  if (input.confirmation === undefined) throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
-  const requestedRevision = dropSchemaMetadataRevision(input.confirmation);
-  const scope = metadataAttestationScope(mysql);
-  const attestation = getSchemaMetadataAttestation(scope, requestedRevision);
-  if (attestation === undefined || attestation.schema !== input.schema) throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
-  const current = await readDropSchemaMetadata(mysql, input.schema);
-  if (current.fingerprint !== attestation.fingerprint) throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
-  return Object.freeze({ metadataRevision: requestedRevision });
-}
-
-export function consumeDropSchemaMetadataAttestation(mysql: ConnectionLayer, schema: string, metadataRevision: string): void {
-  const scope = metadataAttestationScope(mysql);
-  const { attestations, revisionsBySchema } = schemaMetadataMaps(scope);
-  const attestation = getSchemaMetadataAttestation(scope, metadataRevision);
-  if (attestation === undefined || attestation.schema !== schema) throw dropSchemaMetadataError('MYSQL_DDL_METADATA_INVALID');
-  attestations.delete(metadataRevision);
-  if (revisionsBySchema.get(schema) === metadataRevision) revisionsBySchema.delete(schema);
+export async function validateDropSchemaMetadata(mysql: ConnectionLayer, input: DropSchemaInput): Promise<void> {
+  await readDropSchemaMetadata(mysql, input.schema);
 }
 
 /** Confirms that the named schema is absent after DROP SCHEMA. */
@@ -2082,9 +2259,8 @@ function dropTableMetadataError(code: DropTableMetadataCode): DropTableMetadataE
   );
 }
 
-function validDropTableDescription(description: TableDescription, schema: string, table: string, requireAttestation = true): boolean {
+function validDropTableDescription(description: TableDescription, schema: string, table: string): boolean {
   if (!description || typeof description !== 'object') return false;
-  const attestation = requireAttestation ? getTableMetadataAttestation(description.metadataRevision) : undefined;
   const fingerprint = tableMetadataFingerprints.get(description);
   const identity = tableMetadataIdentities.get(description);
   if (
@@ -2095,9 +2271,6 @@ function validDropTableDescription(description: TableDescription, schema: string
     !Array.isArray(description.columns) ||
     description.columns.length === 0 ||
     description.columns.length > MAX_METADATA_RESULTS ||
-    !/^[0-9a-f]{64}$/u.test(description.metadataRevision) ||
-    (requireAttestation &&
-      (attestation === undefined || attestation.schema !== schema || attestation.table !== table || attestation.fingerprint !== fingerprint)) ||
     fingerprint === undefined ||
     tableMetadataCompleteness.get(description) !== true ||
     identity === undefined
@@ -2121,15 +2294,11 @@ function validDropTableDescription(description: TableDescription, schema: string
 }
 
 /** @internal Validates one base table and rejects known dependencies before DROP TABLE. */
-export async function validateDropTableMetadata(mysql: ConnectionLayer, input: DropTableInput): Promise<Readonly<{ metadataRevision: string }>> {
+export async function validateDropTableMetadata(mysql: ConnectionLayer, input: DropTableInput): Promise<void> {
   let foreignKeys: DropTableForeignKeyRow[];
   let dependencies: DropTableDependencyRow[];
   let triggers: DropTableTriggerRow[];
   let description: TableDescription | undefined;
-  const requestedRevision = dropTableMetadataRevision(input.confirmation);
-  const requestedAttestation = getTableMetadataAttestation(requestedRevision);
-  if (requestedAttestation === undefined || requestedAttestation.schema !== input.schema || requestedAttestation.table !== input.table)
-    throw dropTableMetadataError('MYSQL_DDL_METADATA_INVALID');
   try {
     description = await describeAccessibleTable(mysql, input.schema, input.table);
     [foreignKeys] = await mysql.query<DropTableForeignKeyRow[]>(queryOptions(mysql, VALIDATE_DROP_TABLE_FOREIGN_KEYS_SQL), [
@@ -2153,12 +2322,11 @@ export async function validateDropTableMetadata(mysql: ConnectionLayer, input: D
     throw dropTableMetadataError('MYSQL_DDL_METADATA_INVALID');
   }
 
-  if (description === undefined || !validDropTableDescription(description, input.schema, input.table, false)) {
+  if (description === undefined || !validDropTableDescription(description, input.schema, input.table)) {
     throw dropTableMetadataError('MYSQL_DDL_TABLE_INVALID');
   }
   const currentFingerprint = tableMetadataFingerprints.get(description);
-  if (currentFingerprint === undefined || currentFingerprint !== requestedAttestation.fingerprint)
-    throw dropTableMetadataError('MYSQL_DDL_METADATA_INVALID');
+  if (currentFingerprint === undefined) throw dropTableMetadataError('MYSQL_DDL_METADATA_INVALID');
   if (
     !Array.isArray(foreignKeys) ||
     foreignKeys.length > MAX_METADATA_RESULTS ||
@@ -2218,11 +2386,10 @@ export async function validateDropTableMetadata(mysql: ConnectionLayer, input: D
   const latestDescription = await describeAccessibleTable(mysql, input.schema, input.table).catch(() => undefined);
   if (
     latestDescription === undefined ||
-    !validDropTableDescription(latestDescription, input.schema, input.table, false) ||
-    tableMetadataFingerprints.get(latestDescription) !== requestedAttestation.fingerprint
+    !validDropTableDescription(latestDescription, input.schema, input.table) ||
+    tableMetadataFingerprints.get(latestDescription) !== currentFingerprint
   )
     throw dropTableMetadataError('MYSQL_DDL_METADATA_INVALID');
-  return Object.freeze({ metadataRevision: requestedRevision });
 }
 
 function truncateTableMetadataError(code: TruncateTableMetadataCode): TruncateTableMetadataError {
@@ -2236,9 +2403,8 @@ function truncateTableMetadataError(code: TruncateTableMetadataCode): TruncateTa
   );
 }
 
-function validTruncateTableDescription(description: TableDescription, schema: string, table: string, requireAttestation = true): boolean {
+function validTruncateTableDescription(description: TableDescription, schema: string, table: string): boolean {
   if (!description || typeof description !== 'object') return false;
-  const attestation = requireAttestation ? getTableMetadataAttestation(description.metadataRevision) : undefined;
   const fingerprint = tableMetadataFingerprints.get(description);
   const identity = tableMetadataIdentities.get(description);
   if (
@@ -2249,9 +2415,6 @@ function validTruncateTableDescription(description: TableDescription, schema: st
     !Array.isArray(description.columns) ||
     description.columns.length === 0 ||
     description.columns.length > MAX_METADATA_RESULTS ||
-    !/^[0-9a-f]{64}$/u.test(description.metadataRevision) ||
-    (requireAttestation &&
-      (attestation === undefined || attestation.schema !== schema || attestation.table !== table || attestation.fingerprint !== fingerprint)) ||
     fingerprint === undefined ||
     tableMetadataCompleteness.get(description) !== true ||
     identity === undefined
@@ -2278,13 +2441,9 @@ function validTruncateTableDescription(description: TableDescription, schema: st
 export async function validateTruncateTableMetadata(
   mysql: ConnectionLayer,
   input: TruncateTableInput,
-): Promise<Readonly<{ metadataRevision: string; shapeFingerprint: string }>> {
+): Promise<Readonly<{ shapeFingerprint: string }>> {
   let foreignKeys: DropTableForeignKeyRow[];
   let description: TableDescription | undefined;
-  const requestedRevision = truncateTableMetadataRevision(input.confirmation);
-  const requestedAttestation = getTableMetadataAttestation(requestedRevision);
-  if (requestedAttestation === undefined || requestedAttestation.schema !== input.schema || requestedAttestation.table !== input.table)
-    throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
   try {
     description = await describeAccessibleTable(mysql, input.schema, input.table);
     [foreignKeys] = await mysql.query<DropTableForeignKeyRow[]>(queryOptions(mysql, VALIDATE_DROP_TABLE_FOREIGN_KEYS_SQL), [
@@ -2300,10 +2459,9 @@ export async function validateTruncateTableMetadata(
 
   if (description === undefined) throw truncateTableMetadataError('MYSQL_DDL_TABLE_INVALID');
   if (!description.table || description.table.tableType !== 'BASE TABLE') throw truncateTableMetadataError('MYSQL_DDL_TABLE_INVALID');
-  if (!validTruncateTableDescription(description, input.schema, input.table, false)) throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
+  if (!validTruncateTableDescription(description, input.schema, input.table)) throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
   const currentFingerprint = tableMetadataFingerprints.get(description);
-  if (currentFingerprint === undefined || currentFingerprint !== requestedAttestation.fingerprint)
-    throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
+  if (currentFingerprint === undefined) throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
   if (!Array.isArray(foreignKeys) || foreignKeys.length > MAX_METADATA_RESULTS) throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
 
   for (const row of foreignKeys) {
@@ -2328,21 +2486,13 @@ export async function validateTruncateTableMetadata(
   const latestDescription = await describeAccessibleTable(mysql, input.schema, input.table).catch(() => undefined);
   if (
     latestDescription === undefined ||
-    !validTruncateTableDescription(latestDescription, input.schema, input.table, false) ||
-    tableMetadataFingerprints.get(latestDescription) !== requestedAttestation.fingerprint
+    !validTruncateTableDescription(latestDescription, input.schema, input.table) ||
+    tableMetadataFingerprints.get(latestDescription) !== currentFingerprint
   )
     throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
   const shapeFingerprint = tableMetadataShapeFingerprints.get(description);
   if (shapeFingerprint === undefined) throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
-  return Object.freeze({ metadataRevision: requestedRevision, shapeFingerprint });
-}
-
-/** Consumes one recent target-bound confirmation before submitting TRUNCATE TABLE. */
-export function consumeTruncateTableMetadataAttestation(schema: string, table: string, metadataRevision: string): void {
-  const attestation = getTableMetadataAttestation(metadataRevision);
-  if (attestation === undefined || attestation.schema !== schema || attestation.table !== table)
-    throw truncateTableMetadataError('MYSQL_DDL_METADATA_INVALID');
-  tableMetadataAttestations.delete(metadataRevision);
+  return Object.freeze({ shapeFingerprint });
 }
 
 /** @internal Confirms that the target table still exists as a base table after TRUNCATE TABLE. */
@@ -2356,7 +2506,7 @@ export async function verifyTruncateTableMetadata(
     const description = await describeAccessibleTable(mysql, schema, table);
     if (
       description === undefined ||
-      !validTruncateTableDescription(description, schema, table, false) ||
+      !validTruncateTableDescription(description, schema, table) ||
       tableMetadataShapeFingerprints.get(description) !== expectedShapeFingerprint
     )
       throw new TruncateTableVerificationError();
@@ -2364,14 +2514,6 @@ export async function verifyTruncateTableMetadata(
     if (error instanceof TruncateTableVerificationError) throw error;
     throw new TruncateTableVerificationError();
   }
-}
-
-/** Consumes one recent target-bound confirmation before submitting destructive DDL. */
-export function consumeDropTableMetadataAttestation(schema: string, table: string, metadataRevision: string): void {
-  const attestation = getTableMetadataAttestation(metadataRevision);
-  if (attestation === undefined || attestation.schema !== schema || attestation.table !== table)
-    throw dropTableMetadataError('MYSQL_DDL_METADATA_INVALID');
-  tableMetadataAttestations.delete(metadataRevision);
 }
 
 /** @internal Confirms that the named table is absent after DROP TABLE. */

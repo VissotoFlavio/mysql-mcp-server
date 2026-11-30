@@ -19,7 +19,6 @@ type AlterTableDropColumnResult = Readonly<{
 type AlterTableDropColumnError = Readonly<{ code: string; message: string; retryAdvice?: 'VERIFY_STATE_BEFORE_RETRYING' }>;
 const ERROR_CODES = [
   'MYSQL_DDL_INVALID_ARGUMENT',
-  'MYSQL_DDL_DISABLED',
   'MYSQL_DDL_FAILED',
   'MYSQL_DDL_OUTCOME_UNKNOWN',
   'MYSQL_DDL_PERMISSION_DENIED',
@@ -38,12 +37,11 @@ function record(value: unknown): value is Record<string, unknown> {
 function validInput(value: unknown): value is AlterTableDropColumnInput {
   return (
     record(value) &&
-    Object.keys(value).length === 5 &&
+    Object.keys(value).length === 4 &&
     typeof value.schema === 'string' &&
     typeof value.table === 'string' &&
     typeof value.column === 'string' &&
-    typeof value.reason === 'string' &&
-    value.confirmation === 'DROP_COLUMN'
+    typeof value.reason === 'string'
   );
 }
 
@@ -144,7 +142,7 @@ export function registerAlterTableDropColumnTool(server: McpServer, mysql: Conne
     {
       title: 'Drop one controlled MySQL column',
       description:
-        'Drops one explicitly confirmed column only after fail-closed dependency preflight and post-execution verification. The operation is destructive, audited, requires separate DDL opt-in, and is never retried automatically.',
+        'Drops one bounded column only after fail-closed dependency preflight and post-execution verification. The operation is destructive, audited, and is never retried automatically.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },

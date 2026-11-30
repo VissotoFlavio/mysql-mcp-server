@@ -25,6 +25,7 @@ import { registerCreateViewTool } from './tools/create-view.js';
 import { registerDeleteRowsTool } from './tools/delete-rows.js';
 import { registerDescribeTableTool } from './tools/describe-table.js';
 import { registerDiscoveryTools } from './tools/discovery.js';
+import { registerDmlPreviewTools } from './tools/dml-preview.js';
 import { registerDropIndexTool } from './tools/drop-index.js';
 import { registerDropSchemaTool } from './tools/drop-schema.js';
 import { registerDropTableTool } from './tools/drop-table.js';
@@ -59,6 +60,21 @@ export interface McpApplication {
   close(): Promise<void>;
 }
 
+/** @internal Closes the database pool when the stdio client disconnects. */
+export function bindTransportLifecycle(application: McpApplication, transport: StdioServerTransport): { close(): Promise<void> } {
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    closing ??= Promise.resolve().then(() => application.close());
+    return closing;
+  };
+
+  transport.onclose = () => {
+    void close().catch(writeStartupError);
+  };
+
+  return { close };
+}
+
 export function createMcpApplication(options: McpApplicationOptions = {}): McpApplication {
   const mysql = createConnectionLayer(options);
   const server = new McpServer(SERVER_INFO);
@@ -66,30 +82,27 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   registerDescribeTableTool(server, mysql);
   registerReadOnlyQueryTool(server, mysql);
   registerExplainQueryTool(server, mysql);
-  if (mysql.dmlEnabled) {
-    registerInsertRowsTool(server, mysql);
-    registerUpdateRowsTool(server, mysql);
-    registerDeleteRowsTool(server, mysql);
-  }
-  if (mysql.createSchemaEnabled) registerCreateSchemaTool(server, mysql);
-  if (mysql.ddlEnabled) {
-    registerCreateTableTool(server, mysql);
-    registerCreateViewTool(server, mysql);
-    registerCreateIndexTool(server, mysql);
-    registerCreateUniqueIndexTool(server, mysql);
-    registerDropIndexTool(server, mysql);
-    if (mysql.dropViewMetadataComplete) registerDropViewTool(server, mysql);
-    if (mysql.dropTableEnabled && mysql.dropTableMetadataComplete) registerDropTableTool(server, mysql);
-    if (mysql.dropSchemaEnabled && mysql.dropSchemaAllowlist.length > 0) registerDropSchemaTool(server, mysql);
-    if (mysql.truncateTableEnabled && mysql.truncateTableMetadataComplete) registerTruncateTableTool(server, mysql);
-    registerAlterTableAddColumnTool(server, mysql);
-    registerAlterTableAddForeignKeyTool(server, mysql);
-    registerAlterTableDropForeignKeyTool(server, mysql);
-    if (mysql.dropColumnEnabled && mysql.dropColumnMetadataComplete) registerAlterTableDropColumnTool(server, mysql);
-    registerAlterTableModifyColumnTool(server, mysql);
-    registerAlterTableRenameColumnTool(server, mysql);
-    registerRenameTableTool(server, mysql);
-  }
+  registerInsertRowsTool(server, mysql);
+  registerDmlPreviewTools(server, mysql);
+  registerUpdateRowsTool(server, mysql);
+  registerDeleteRowsTool(server, mysql);
+  registerCreateSchemaTool(server, mysql);
+  registerCreateTableTool(server, mysql);
+  registerCreateViewTool(server, mysql);
+  registerCreateIndexTool(server, mysql);
+  registerCreateUniqueIndexTool(server, mysql);
+  registerDropIndexTool(server, mysql);
+  registerDropViewTool(server, mysql);
+  registerDropTableTool(server, mysql);
+  registerDropSchemaTool(server, mysql);
+  registerTruncateTableTool(server, mysql);
+  registerAlterTableAddColumnTool(server, mysql);
+  registerAlterTableAddForeignKeyTool(server, mysql);
+  registerAlterTableDropForeignKeyTool(server, mysql);
+  registerAlterTableDropColumnTool(server, mysql);
+  registerAlterTableModifyColumnTool(server, mysql);
+  registerAlterTableRenameColumnTool(server, mysql);
+  registerRenameTableTool(server, mysql);
 
   return Object.freeze({
     mysql,
@@ -112,12 +125,7 @@ function writeStartupError(error: unknown): void {
 export async function startMcpServer(): Promise<void> {
   const application = createMcpApplication();
   const transport = new StdioServerTransport();
-  let closing: Promise<void> | undefined;
-
-  const close = (): Promise<void> => {
-    closing ??= application.close();
-    return closing;
-  };
+  const { close } = bindTransportLifecycle(application, transport);
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => {

@@ -67,13 +67,13 @@ async function connectedApplication(environment: Record<string, string>) {
   };
 }
 
-test('advertises create_schema only when both opt-ins are true and executes after absence preflight', async () => {
+test('advertises create_schema without opt-ins and executes after absence preflight', async () => {
   const disabled = await connectedApplication({ MYSQL_DDL_ENABLED: 'true' });
   try {
     const listed = (await disabled.request('tools/list', {})).result?.tools as readonly { name: string }[];
     assert.equal(
       listed.some(({ name }) => name === 'create_schema'),
-      false,
+      true,
     );
   } finally {
     await disabled.application.close();
