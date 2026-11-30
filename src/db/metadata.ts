@@ -36,6 +36,14 @@ const LIST_SCHEMAS_SQL = `
   LIMIT ?
 `;
 
+const LIST_SCHEMAS_AFTER_SQL = `
+  SELECT SCHEMA_NAME AS schemaName
+  FROM information_schema.SCHEMATA
+  WHERE SCHEMA_NAME > ?
+  ORDER BY SCHEMA_NAME ASC
+  LIMIT ?
+`;
+
 const VALIDATE_CREATE_SCHEMA_METADATA_SQL = `
   SELECT SCHEMA_NAME AS schemaName
   FROM information_schema.SCHEMATA
@@ -92,6 +100,14 @@ const LIST_TABLES_SQL = `
   LIMIT ?
 `;
 
+const LIST_TABLES_AFTER_SQL = `
+  SELECT TABLE_SCHEMA AS schemaName, TABLE_NAME AS tableName, TABLE_TYPE AS tableType
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = ? AND TABLE_NAME > ?
+  ORDER BY TABLE_SCHEMA ASC, TABLE_NAME ASC
+  LIMIT ?
+`;
+
 const DESCRIBE_TABLE_SQL = `
   SELECT
     tables.TABLE_SCHEMA AS schemaName,
@@ -101,7 +117,12 @@ const DESCRIBE_TABLE_SQL = `
     columns.COLUMN_NAME AS columnName,
     columns.DATA_TYPE AS dataType,
     columns.IS_NULLABLE AS isNullable,
-    columns.COLUMN_KEY AS columnKey
+    columns.COLUMN_KEY AS columnKey,
+    columns.COLUMN_TYPE AS columnType,
+    columns.CHARACTER_SET_NAME AS characterSetName,
+    columns.COLLATION_NAME AS collationName,
+    columns.COLUMN_DEFAULT AS columnDefault,
+    columns.EXTRA AS extra
   FROM information_schema.TABLES AS tables
   INNER JOIN information_schema.COLUMNS AS columns
     ON columns.TABLE_SCHEMA = tables.TABLE_SCHEMA
@@ -499,6 +520,11 @@ interface TableDescriptionRow extends TableRow {
   readonly dataType: string;
   readonly isNullable: 'YES' | 'NO';
   readonly columnKey: string;
+  readonly columnType?: unknown;
+  readonly characterSetName?: unknown;
+  readonly collationName?: unknown;
+  readonly columnDefault?: unknown;
+  readonly extra?: unknown;
 }
 
 interface DmlMetadataRow extends TableDescriptionRow {
@@ -730,6 +756,11 @@ export interface TableMetadata {
   readonly tableType: string;
 }
 
+export interface MetadataPage<T> {
+  readonly metadata: readonly T[];
+  readonly hasMore: boolean;
+}
+
 export interface ColumnMetadata {
   readonly columnName: string;
   readonly dataType: string;
@@ -737,9 +768,20 @@ export interface ColumnMetadata {
   readonly columnKey: string;
 }
 
+/** Bounded, non-secret column properties useful for schema planning. */
+export interface DescriptionColumnMetadata extends ColumnMetadata {
+  readonly columnType: string;
+  readonly characterSet: string | null;
+  readonly collation: string | null;
+  readonly isGenerated: boolean;
+  readonly isAutoIncrement: boolean;
+  /** True only when MySQL reports a non-NULL default; the default value is never returned. */
+  readonly hasNonNullDefault: boolean;
+}
+
 export interface TableDescription {
   readonly table: TableMetadata;
-  readonly columns: readonly ColumnMetadata[];
+  readonly columns: readonly DescriptionColumnMetadata[];
   readonly metadataRevision: string;
 }
 
@@ -1049,25 +1091,47 @@ function queryOptions(mysql: ConnectionLayer, sql: string): Readonly<{ sql: stri
   return Object.freeze({ ...mysql.queryOptions(), sql });
 }
 
-export async function listAccessibleSchemas(mysql: ConnectionLayer): Promise<readonly SchemaMetadata[]> {
-  const [rows] = await mysql.query<SchemaRow[]>(queryOptions(mysql, LIST_SCHEMAS_SQL), [MAX_METADATA_RESULTS]);
-  return rows.slice(0, MAX_METADATA_RESULTS).map(({ schemaName }) => ({ schemaName }));
+export async function listAccessibleSchemaPage(mysql: ConnectionLayer, afterSchema?: string): Promise<MetadataPage<SchemaMetadata>> {
+  const [rows] =
+    afterSchema === undefined
+      ? await mysql.query<SchemaRow[]>(queryOptions(mysql, LIST_SCHEMAS_SQL), [MAX_METADATA_RESULTS + 1])
+      : await mysql.query<SchemaRow[]>(queryOptions(mysql, LIST_SCHEMAS_AFTER_SQL), [afterSchema, MAX_METADATA_RESULTS + 1]);
+  return Object.freeze({
+    metadata: rows.slice(0, MAX_METADATA_RESULTS).map(({ schemaName }) => ({ schemaName })),
+    hasMore: rows.length > MAX_METADATA_RESULTS,
+  });
 }
 
-export async function listAccessibleTables(mysql: ConnectionLayer, schema: string): Promise<readonly TableMetadata[]> {
-  const [rows] = await mysql.query<TableRow[]>(queryOptions(mysql, LIST_TABLES_SQL), [schema, MAX_METADATA_RESULTS]);
-  return rows.slice(0, MAX_METADATA_RESULTS).map(({ schemaName, tableName, tableType }) => ({ schemaName, tableName, tableType }));
+export async function listAccessibleSchemas(mysql: ConnectionLayer, afterSchema?: string): Promise<readonly SchemaMetadata[]> {
+  return (await listAccessibleSchemaPage(mysql, afterSchema)).metadata;
+}
+
+export async function listAccessibleTablePage(mysql: ConnectionLayer, schema: string, afterTable?: string): Promise<MetadataPage<TableMetadata>> {
+  const [rows] =
+    afterTable === undefined
+      ? await mysql.query<TableRow[]>(queryOptions(mysql, LIST_TABLES_SQL), [schema, MAX_METADATA_RESULTS + 1])
+      : await mysql.query<TableRow[]>(queryOptions(mysql, LIST_TABLES_AFTER_SQL), [schema, afterTable, MAX_METADATA_RESULTS + 1]);
+  return Object.freeze({
+    metadata: rows.slice(0, MAX_METADATA_RESULTS).map(({ schemaName, tableName, tableType }) => ({ schemaName, tableName, tableType })),
+    hasMore: rows.length > MAX_METADATA_RESULTS,
+  });
+}
+
+export async function listAccessibleTables(mysql: ConnectionLayer, schema: string, afterTable?: string): Promise<readonly TableMetadata[]> {
+  return (await listAccessibleTablePage(mysql, schema, afterTable)).metadata;
 }
 
 /** Creates a stable, non-secret fingerprint for the bounded table description. */
-export function createTableMetadataRevision(description: Readonly<{ table: TableMetadata; columns: readonly ColumnMetadata[] }>): string {
+export function createTableMetadataRevision(
+  description: Readonly<{ table: TableMetadata; columns: readonly (ColumnMetadata | DescriptionColumnMetadata)[] }>,
+): string {
   return createHash('sha256')
     .update(JSON.stringify({ table: description.table, columns: description.columns }), 'utf8')
     .digest('hex');
 }
 
 function createTableMetadataFingerprint(
-  description: Readonly<{ table: TableMetadata; columns: readonly ColumnMetadata[] }>,
+  description: Readonly<{ table: TableMetadata; columns: readonly (ColumnMetadata | DescriptionColumnMetadata)[] }>,
   createTime: string | Date | null | undefined,
 ): string {
   return createHash('sha256')
@@ -1142,12 +1206,21 @@ export async function describeAccessibleTable(
       tableName: firstRow.tableName,
       tableType: firstRow.tableType,
     },
-    columns: boundedRows.map(({ columnName, dataType, isNullable, columnKey }) => ({
-      columnName,
-      dataType,
-      isNullable: isNullable === 'YES',
-      columnKey,
-    })),
+    columns: boundedRows.map((row) => {
+      const extra = typeof row.extra === 'string' ? row.extra : '';
+      return {
+        columnName: row.columnName,
+        dataType: row.dataType,
+        isNullable: row.isNullable === 'YES',
+        columnKey: row.columnKey,
+        columnType: typeof row.columnType === 'string' && row.columnType.length > 0 ? row.columnType : row.dataType,
+        characterSet: typeof row.characterSetName === 'string' ? row.characterSetName : null,
+        collation: typeof row.collationName === 'string' ? row.collationName : null,
+        isGenerated: /\bGENERATED\b/u.test(extra),
+        isAutoIncrement: /\bAUTO_INCREMENT\b/u.test(extra),
+        hasNonNullDefault: row.columnDefault !== null && row.columnDefault !== undefined,
+      };
+    }),
   };
   const hasValidIdentity = validTableCreateTime(firstRow.createTime);
   const hasValidColumnMetadata = boundedRows.every(

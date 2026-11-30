@@ -189,9 +189,11 @@ test('runs the published sanitized MCP workflow', async () => {
   try {
     assert.deepEqual(toolResult(await client.request('tools/call', { name: 'list_accessible_schemas', arguments: {} })), {
       metadata: [{ schemaName: 'demo_catalog' }],
+      nextCursor: null,
     });
     assert.deepEqual(toolResult(await client.request('tools/call', { name: 'list_accessible_tables', arguments: { schema: 'demo_catalog' } })), {
       metadata: [{ schemaName: 'demo_catalog', tableName: 'sample_records', tableType: 'BASE TABLE' }],
+      nextCursor: null,
     });
     const describedTable = toolResult(
       await client.request('tools/call', {
@@ -202,9 +204,42 @@ test('runs the published sanitized MCP workflow', async () => {
     assert.deepEqual(describedTable, {
       table: { schemaName: 'demo_catalog', tableName: 'sample_records', tableType: 'BASE TABLE' },
       columns: [
-        { columnName: 'record_id', dataType: 'bigint', isNullable: false, columnKey: 'PRI' },
-        { columnName: 'created_at', dataType: 'datetime', isNullable: false, columnKey: '' },
-        { columnName: 'label', dataType: 'varchar', isNullable: false, columnKey: '' },
+        {
+          columnName: 'record_id',
+          dataType: 'bigint',
+          isNullable: false,
+          columnKey: 'PRI',
+          columnType: 'bigint',
+          characterSet: null,
+          collation: null,
+          isGenerated: false,
+          isAutoIncrement: false,
+          hasNonNullDefault: false,
+        },
+        {
+          columnName: 'created_at',
+          dataType: 'datetime',
+          isNullable: false,
+          columnKey: '',
+          columnType: 'datetime',
+          characterSet: null,
+          collation: null,
+          isGenerated: false,
+          isAutoIncrement: false,
+          hasNonNullDefault: false,
+        },
+        {
+          columnName: 'label',
+          dataType: 'varchar',
+          isNullable: false,
+          columnKey: '',
+          columnType: 'varchar',
+          characterSet: null,
+          collation: null,
+          isGenerated: false,
+          isAutoIncrement: false,
+          hasNonNullDefault: false,
+        },
       ],
       metadataRevision: describedTable.metadataRevision,
     });
