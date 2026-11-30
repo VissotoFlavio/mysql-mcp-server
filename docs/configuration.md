@@ -15,13 +15,13 @@ Node's `--env-file` turns `KEY=` into a present empty string. This server distin
 
 ## Capability defaults
 
-| Capability                                                    | Enablement                                                                                                                         | Default  |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| Read-only discovery, description, bounded SELECT, and EXPLAIN | No extra flag                                                                                                                      | Enabled  |
-| `insert_rows`, `update_rows`, `delete_rows`                   | `MYSQL_DML_ENABLED=true`                                                                                                           | Disabled |
-| Non-destructive structured DDL                                | `MYSQL_DDL_ENABLED=true`                                                                                                           | Disabled |
-| `create_schema`                                               | DDL plus `MYSQL_DDL_CREATE_SCHEMA_ENABLED=true`                                                                                    | Disabled |
-| Destructive or dependency-sensitive DDL                       | DDL plus the operation-specific enablement, metadata attestation, allowlist, or confirmation described in the README tool contract | Disabled |
+| Capability                                                                                | Enablement                                                                                                                         | Default  |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Read-only discovery, description, bounded SELECT, and EXPLAIN                             | No extra flag                                                                                                                      | Enabled  |
+| `insert_rows`, `preview_update_rows`, `preview_delete_rows`, `update_rows`, `delete_rows` | `MYSQL_DML_ENABLED=true`                                                                                                           | Disabled |
+| Non-destructive structured DDL                                                            | `MYSQL_DDL_ENABLED=true`                                                                                                           | Disabled |
+| `create_schema`                                                                           | DDL plus `MYSQL_DDL_CREATE_SCHEMA_ENABLED=true`                                                                                    | Disabled |
+| Destructive or dependency-sensitive DDL                                                   | DDL plus the operation-specific enablement, metadata attestation, allowlist, or confirmation described in the README tool contract | Disabled |
 
 The flags only control which bounded tools are registered. They do not grant MySQL permissions. Use a dedicated account with the smallest effective grants for the target objects and keep write capabilities disabled for first use.
 

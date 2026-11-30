@@ -54,19 +54,27 @@ test('runs the opt-in DML contract against a pre-provisioned isolated table', { 
     const insert = await request('tools/call', { name: 'insert_rows', arguments: { ...args, rows: [{ label: `synthetic-${process.pid}` }] } });
     assert.equal((insert.result?.structuredContent as { operation: string }).operation, 'insert');
     insertId = (insert.result?.structuredContent as { insertId: string }).insertId;
+    const updateArguments = {
+      ...args,
+      values: { label: `synthetic-updated-${process.pid}` },
+      filters: [{ column: 'id', operator: 'eq', value: insertId }],
+      limit: 1,
+    };
+    const updatePreview = await request('tools/call', { name: 'preview_update_rows', arguments: updateArguments });
+    const updateConfirmation = (updatePreview.result?.structuredContent as { confirmation?: unknown } | undefined)?.confirmation;
+    assert.equal(typeof updateConfirmation, 'string');
     const update = await request('tools/call', {
       name: 'update_rows',
-      arguments: {
-        ...args,
-        values: { label: `synthetic-updated-${process.pid}` },
-        filters: [{ column: 'id', operator: 'eq', value: insertId }],
-        limit: 1,
-      },
+      arguments: { ...updateArguments, confirmation: updateConfirmation },
     });
     assert.equal((update.result?.structuredContent as { operation: string }).operation, 'update');
+    const deleteArguments = { ...args, filters: [{ column: 'id', operator: 'eq', value: insertId }], limit: 1 };
+    const deletePreview = await request('tools/call', { name: 'preview_delete_rows', arguments: deleteArguments });
+    const deleteConfirmation = (deletePreview.result?.structuredContent as { confirmation?: unknown } | undefined)?.confirmation;
+    assert.equal(typeof deleteConfirmation, 'string');
     const deletion = await request('tools/call', {
       name: 'delete_rows',
-      arguments: { ...args, filters: [{ column: 'id', operator: 'eq', value: insertId }], limit: 1 },
+      arguments: { ...deleteArguments, confirmation: deleteConfirmation },
     });
     assert.equal((deletion.result?.structuredContent as { operation: string }).operation, 'delete');
   } finally {

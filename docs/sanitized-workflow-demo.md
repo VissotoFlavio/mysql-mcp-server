@@ -6,7 +6,7 @@ This example is intentionally synthetic. It contains no credentials, hostnames, 
 2. Confirm that the MCP session advertises the DML tool to use. If it does not, DML is disabled and the agent must not substitute arbitrary SQL.
 3. Discover the permitted schemas, tables, and columns with the five read-only tools. The configured account's MySQL permissions, not MCP discovery, remain the authority for whether a write will succeed.
 4. Present the schema, table, values, filters, limit, and short audit reason to an operator. Execute only after the user has requested or confirmed that exact bounded change.
-5. Call one DML tool with the confirmed reason:
+5. Inserts can be called directly. Updates and deletes must first be previewed with their exact payload; each preview returns only a capped count and one opaque confirmation, never rows or values.
 
 ```json
 {
@@ -22,7 +22,7 @@ This example is intentionally synthetic. It contains no credentials, hostnames, 
 
 ```json
 {
-  "name": "update_rows",
+  "name": "preview_update_rows",
   "arguments": {
     "schema": "demo_catalog",
     "table": "sample_records",
@@ -34,18 +34,24 @@ This example is intentionally synthetic. It contains no credentials, hostnames, 
 }
 ```
 
+Pass the returned `confirmation` unchanged in the corresponding `update_rows` request. It is bound to the exact normalized request and target metadata, expires after five minutes, and is consumed by one submission. Altered, expired, replayed, malformed, or stale confirmations are rejected before a write is submitted.
+
 ```json
 {
-  "name": "delete_rows",
+  "name": "update_rows",
   "arguments": {
     "schema": "demo_catalog",
     "table": "sample_records",
+    "values": { "label": "updated synthetic example" },
     "filters": [{ "column": "record_id", "operator": "eq", "value": 1 }],
     "limit": 1,
-    "reason": "Remove the example record"
+    "reason": "Correct the example label",
+    "confirmation": "DML:<opaque preview confirmation>"
   }
 }
 ```
+
+Use the same two-step pattern for `preview_delete_rows` followed by `delete_rows`, with the exact delete payload and its returned confirmation. Do not place values, filters, confirmations, raw row data, credentials, hostnames, or production identifiers in public audit evidence.
 
 Successful DML results always include `operation`, `operationId`, and `target`. `insert_rows` also returns `affectedRows`, `insertId`, and `warnings`; `update_rows` returns `matchedRows`, `affectedRows`, `changedRows`, and `warningCount`; `delete_rows` returns `affectedRows` and `warningCount`. A zero row count is a result to report, not evidence that the intended record exists or changed.
 

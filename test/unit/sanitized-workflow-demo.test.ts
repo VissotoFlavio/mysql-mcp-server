@@ -96,6 +96,8 @@ function createApplication() {
               ];
             }
 
+            if (sql.startsWith('SELECT 1 AS matched FROM ')) return [[{ matched: 1 }], []];
+
             return [
               [
                 { record_id: 2, created_at: '2026-01-02T00:00:00.000Z' },
@@ -299,27 +301,37 @@ test('runs the published sanitized MCP workflow', async () => {
       },
     });
     assertDmlResponse(insertResponse, 'insert', ['synthetic example']);
+    const updateArguments = {
+      schema: 'demo_catalog',
+      table: 'sample_records',
+      values: { label: 'updated synthetic example' },
+      filters: [{ column: 'record_id', operator: 'eq', value: 1 }],
+      limit: 1,
+      reason: 'Correct the example label',
+    };
+    const updatePreview = await client.request('tools/call', { name: 'preview_update_rows', arguments: updateArguments });
+    assert.equal(updatePreview.result?.isError, undefined, JSON.stringify(updatePreview));
+    const updateConfirmation = (updatePreview.result?.structuredContent as { confirmation?: unknown } | undefined)?.confirmation;
+    assert.equal(typeof updateConfirmation, 'string');
     const updateResponse = await client.request('tools/call', {
       name: 'update_rows',
-      arguments: {
-        schema: 'demo_catalog',
-        table: 'sample_records',
-        values: { label: 'updated synthetic example' },
-        filters: [{ column: 'record_id', operator: 'eq', value: 1 }],
-        limit: 1,
-        reason: 'Correct the example label',
-      },
+      arguments: { ...updateArguments, confirmation: updateConfirmation },
     });
     assertDmlResponse(updateResponse, 'update', ['synthetic example', 'updated synthetic example']);
+    const deleteArguments = {
+      schema: 'demo_catalog',
+      table: 'sample_records',
+      filters: [{ column: 'record_id', operator: 'eq', value: 1 }],
+      limit: 1,
+      reason: 'Remove the example record',
+    };
+    const deletePreview = await client.request('tools/call', { name: 'preview_delete_rows', arguments: deleteArguments });
+    assert.equal(deletePreview.result?.isError, undefined, JSON.stringify(deletePreview));
+    const deleteConfirmation = (deletePreview.result?.structuredContent as { confirmation?: unknown } | undefined)?.confirmation;
+    assert.equal(typeof deleteConfirmation, 'string');
     const deleteResponse = await client.request('tools/call', {
       name: 'delete_rows',
-      arguments: {
-        schema: 'demo_catalog',
-        table: 'sample_records',
-        filters: [{ column: 'record_id', operator: 'eq', value: 1 }],
-        limit: 1,
-        reason: 'Remove the example record',
-      },
+      arguments: { ...deleteArguments, confirmation: deleteConfirmation },
     });
     assertDmlResponse(deleteResponse, 'delete', []);
     assert.ok(auditLines.length >= 6);

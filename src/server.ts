@@ -25,6 +25,7 @@ import { registerCreateViewTool } from './tools/create-view.js';
 import { registerDeleteRowsTool } from './tools/delete-rows.js';
 import { registerDescribeTableTool } from './tools/describe-table.js';
 import { registerDiscoveryTools } from './tools/discovery.js';
+import { registerDmlPreviewTools } from './tools/dml-preview.js';
 import { registerDropIndexTool } from './tools/drop-index.js';
 import { registerDropSchemaTool } from './tools/drop-schema.js';
 import { registerDropTableTool } from './tools/drop-table.js';
@@ -68,6 +69,7 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   registerExplainQueryTool(server, mysql);
   if (mysql.dmlEnabled) {
     registerInsertRowsTool(server, mysql);
+    registerDmlPreviewTools(server, mysql);
     registerUpdateRowsTool(server, mysql);
     registerDeleteRowsTool(server, mysql);
   }

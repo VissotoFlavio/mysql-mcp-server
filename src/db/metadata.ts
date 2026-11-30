@@ -802,6 +802,31 @@ export interface DmlMetadataOptions {
   readonly operation?: 'insert' | 'update' | 'delete';
 }
 
+/** Produces a deterministic revision for the structural metadata that governs a DML target. */
+export function createDmlMetadataRevision(metadata: DmlTableMetadata): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        table: metadata.table,
+        columns: metadata.columns.map(
+          ({ columnName, dataType, isNullable, columnKey, ordinalPosition, isGenerated, isAutoIncrement, isVisible }) => ({
+            columnName,
+            dataType,
+            isNullable,
+            columnKey,
+            ordinalPosition,
+            isGenerated,
+            isAutoIncrement,
+            isVisible,
+          }),
+        ),
+        primaryKey: metadata.primaryKey,
+      }),
+      'utf8',
+    )
+    .digest('hex');
+}
+
 export class DmlMetadataError extends Error {
   readonly code = 'MYSQL_DML_METADATA_INVALID';
 
