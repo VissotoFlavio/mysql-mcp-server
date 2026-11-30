@@ -1,46 +1,33 @@
-# Configuration reference
+# Configuration
 
-[Back to README](../README.md)
+The server reads only one MySQL connection profile. Write capabilities are always advertised as bounded, structured MCP tools; MySQL privileges are the authorization boundary.
 
-The canonical copyable template is [`.env.example`](../.env.example). Configuration is read from the launching process and validated strictly at startup.
+| Variable                        | Required | Default | Purpose                                            |
+| ------------------------------- | -------- | ------- | -------------------------------------------------- |
+| `MYSQL_HOST`                    | Yes      | —       | MySQL hostname or IPv4 address.                    |
+| `MYSQL_PORT`                    | No       | `3306`  | MySQL port.                                        |
+| `MYSQL_DATABASE`                | Yes      | —       | Connection context database.                       |
+| `MYSQL_USER`                    | Yes      | —       | MySQL account name.                                |
+| `MYSQL_PASSWORD`                | Yes      | —       | MySQL password. Keep it outside version control.   |
+| `MYSQL_POOL_LIMIT`              | No       | `2`     | Maximum pooled connections.                        |
+| `MYSQL_QUEUE_LIMIT`             | No       | `10`    | Maximum queued connection requests.                |
+| `MYSQL_CONNECT_TIMEOUT_MS`      | No       | `5000`  | Connection timeout.                                |
+| `MYSQL_QUERY_TIMEOUT_MS`        | No       | `30000` | Query timeout.                                     |
+| `MYSQL_IDLE_TIMEOUT_MS`         | No       | `60000` | Pool idle timeout.                                 |
+| `MYSQL_TLS`                     | No       | `false` | Enables TLS.                                       |
+| `MYSQL_TLS_REJECT_UNAUTHORIZED` | No       | `true`  | Must remain `true` when provided.                  |
+| `MYSQL_TLS_CA_FILE`             | No       | —       | Local CA file path when TLS is enabled.            |
+| `MYSQL_TLS_CERT_FILE`           | No       | —       | Local client certificate path when TLS is enabled. |
+| `MYSQL_TLS_KEY_FILE`            | No       | —       | Local client key path when TLS is enabled.         |
 
-## Empty versus absent
+There are no `MYSQL_DML_ENABLED`, `MYSQL_DDL_ENABLED`, destructive-operation flags, schema allowlists, or metadata-completeness attestations. Legacy variables are ignored for compatibility and should be removed from launch configuration.
 
-Node's `--env-file` turns `KEY=` into a present empty string. This server distinguishes that from an absent variable:
+## Authorization
 
-- Required values (`MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`) must be filled.
-- Optional values must be omitted or set to a valid value. A present empty optional value is rejected.
-- Boolean values must be exactly `true` or `false`; strict opt-in and confirmation variables do not accept whitespace or alternate casing.
-- `MYSQL_DDL_DROP_SCHEMA_ALLOWLIST` must be omitted when unused; if present, it must be a non-empty exact comma-separated list that excludes `MYSQL_DATABASE` and protected system schemas.
+The MCP server does not grant, elevate, or switch MySQL permissions. Grant only the MySQL privileges appropriate for the account and target schemas. Structured tools still validate identifiers, input bounds, target shape, and relevant metadata; they do not expose arbitrary SQL or dynamic connection settings.
 
-## Capability defaults
+`DROP`, `TRUNCATE`, and other irreversible operations execute directly from their structured input. They remain audited, never retry automatically after uncertain outcomes, and should be followed by read-only verification.
 
-| Capability                                                                                | Enablement                                                                                                                         | Default  |
-| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| Read-only discovery, description, bounded SELECT, and EXPLAIN                             | No extra flag                                                                                                                      | Enabled  |
-| `insert_rows`, `preview_update_rows`, `preview_delete_rows`, `update_rows`, `delete_rows` | `MYSQL_DML_ENABLED=true`                                                                                                           | Disabled |
-| Non-destructive structured DDL                                                            | `MYSQL_DDL_ENABLED=true`                                                                                                           | Disabled |
-| `create_schema`                                                                           | DDL plus `MYSQL_DDL_CREATE_SCHEMA_ENABLED=true`                                                                                    | Disabled |
-| Destructive or dependency-sensitive DDL                                                   | DDL plus the operation-specific enablement, metadata attestation, allowlist, or confirmation described in the README tool contract | Disabled |
+## Integration tests
 
-The flags only control which bounded tools are registered. They do not grant MySQL permissions. Use a dedicated account with the smallest effective grants for the target objects and keep write capabilities disabled for first use.
-
-## Enabling controlled table removal
-
-`drop_table` is unavailable unless all three of the following variables are exactly `true` in the process that launches the MCP server:
-
-```text
-MYSQL_DDL_ENABLED=true
-MYSQL_DDL_DROP_TABLE_ENABLED=true
-MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE=true
-```
-
-The metadata-completeness attestation is appropriate only when the account can inspect all relevant dependent views, foreign keys, and triggers. It does not grant MySQL `DROP` permission or bypass the target-bound confirmation and metadata revision required by the tool.
-
-After changing a launch environment, restart or reconnect the MCP client and inspect its tool inventory. If `drop_table` is absent, check these three values in the launching process without printing credentials or connection settings. A malformed supplied value is rejected at startup with a field-specific safe diagnostic, such as `MYSQL_DDL_DROP_TABLE_ENABLED must be true or false.`
-
-## Connection and TLS settings
-
-`MYSQL_PORT` defaults to 3306. Pool, queue, connect timeout, query timeout, and idle timeout settings have conservative bounded defaults documented in the README table. `MYSQL_TLS=true` enables TLS; peer verification cannot be disabled, and certificate paths are accepted only when TLS is enabled. TLS material is read from external files and is never returned in errors.
-
-Integration-only variables are present only as commented examples in the published template. Set them only for the explicitly authorized isolated test flow in [development and validation guidance](../README.md#validation); never use them against shared or production data.
+Variables beginning with `MYSQL_*_INTEGRATION_TEST` and matching confirmation variables guard repository integration tests only. They are not runtime capability switches. Set them only for an explicitly authorized, disposable target; never place real credentials or production object names in committed files or public evidence.

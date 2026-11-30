@@ -10,12 +10,34 @@ import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const npmExecutable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-const requiredReadOnlyTools = [
-  'list_accessible_schemas',
-  'list_accessible_tables',
+const requiredTools = [
+  'alter_table_add_column',
+  'alter_table_add_foreign_key',
+  'alter_table_drop_column',
+  'alter_table_drop_foreign_key',
+  'alter_table_modify_column',
+  'alter_table_rename_column',
+  'create_index',
+  'create_schema',
+  'create_table',
+  'create_unique_index',
+  'create_view',
+  'delete_rows',
   'describe_table',
+  'drop_index',
+  'drop_schema',
+  'drop_table',
+  'drop_view',
   'execute_read_only_query',
   'explain_read_only_query',
+  'insert_rows',
+  'list_accessible_schemas',
+  'list_accessible_tables',
+  'preview_delete_rows',
+  'preview_update_rows',
+  'rename_table',
+  'truncate_table',
+  'update_rows',
 ];
 
 function parseEnvironmentTemplate(template) {
@@ -195,12 +217,12 @@ async function main() {
     const toolsResponse = await messageReader.request({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
     assert.equal(toolsResponse.error, undefined, JSON.stringify(toolsResponse));
     const toolNames = toolsResponse.result?.tools?.map(({ name }) => name).sort();
-    assert.deepEqual(toolNames, [...requiredReadOnlyTools].sort());
+    assert.deepEqual(toolNames, [...requiredTools].sort());
 
     child.stdin.end();
     await waitForExit(child);
     assert.equal(child.exitCode, 0, `The installed MCP process exited with code ${child.exitCode}: ${stderr.join('')}`);
-    console.log('Package smoke passed: installed .tgz handshake exposes five read-only tools.');
+    console.log('Package smoke passed: installed .tgz handshake exposes every structured tool.');
   } finally {
     messageReader?.close();
     if (child?.exitCode === null) child.kill();

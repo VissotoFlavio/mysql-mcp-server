@@ -294,9 +294,7 @@ test('describes a visible table with parameterized bounded column metadata', asy
           hasNonNullDefault: false,
         },
       ],
-      metadataRevision: described.metadataRevision,
     });
-    assert.match(described.metadataRevision as string, /^[0-9a-f]{64}$/u);
     assert.match((queryOptions as { sql: string }).sql, /FROM information_schema\.TABLES AS tables/);
     assert.match((queryOptions as { sql: string }).sql, /INNER JOIN information_schema\.COLUMNS AS columns/);
     assert.match((queryOptions as { sql: string }).sql, /WHERE tables\.TABLE_SCHEMA = \?/);
@@ -483,7 +481,15 @@ test('advertises discovery tools as read-only with output schemas', async () => 
       }
       return { name, readOnlyHint: annotations?.readOnlyHint, outputSchema: schema };
     });
-    assert.deepEqual(contractedTools, [
+    const discoveryToolNames = new Set([
+      'list_accessible_schemas',
+      'list_accessible_tables',
+      'describe_table',
+      'execute_read_only_query',
+      'explain_read_only_query',
+    ]);
+    const discoveryTools = contractedTools.filter(({ name }) => discoveryToolNames.has(name));
+    assert.deepEqual(discoveryTools, [
       {
         name: 'list_accessible_schemas',
         readOnlyHint: true,
@@ -536,9 +542,8 @@ test('advertises discovery tools as read-only with output schemas', async () => 
         outputSchema: {
           type: 'object',
           additionalProperties: false,
-          required: ['table', 'columns', 'metadataRevision'],
+          required: ['table', 'columns'],
           properties: {
-            metadataRevision: { type: 'string', pattern: '^[0-9a-f]{64}$' },
             table: {
               type: 'object',
               additionalProperties: false,

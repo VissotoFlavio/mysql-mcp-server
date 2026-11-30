@@ -142,7 +142,7 @@ function insertArguments(rows: readonly Readonly<Record<string, unknown>>[] = [{
   return { schema: 'app', table: 'orders', rows, reason: 'controlled insert' };
 }
 
-test('registers insert_rows only when DML is enabled', async () => {
+test('registers insert_rows despite legacy DML opt-in values', async () => {
   const disabled = createMcpApplication({
     environment: validEnvironment({ MYSQL_DML_ENABLED: 'false' }),
     driver: {
@@ -168,7 +168,7 @@ test('registers insert_rows only when DML is enabled', async () => {
     }>;
     assert.equal(
       disabledTools.some(({ name }) => name === 'insert_rows'),
-      false,
+      true,
     );
     assert.deepEqual(enabledTools.find(({ name }) => name === 'insert_rows')?.annotations, {
       readOnlyHint: false,

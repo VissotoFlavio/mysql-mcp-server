@@ -165,7 +165,6 @@ function insertRowsOutputJsonSchema(): Record<string, unknown> {
             enum: [
               'MYSQL_DML_INVALID_ARGUMENT',
               'MYSQL_DML_INCOMPATIBLE_OBJECT',
-              'MYSQL_DML_DISABLED',
               'MYSQL_DML_FAILED',
               'MYSQL_DML_OUTCOME_UNKNOWN',
               'MYSQL_CONSTRAINT_VIOLATION',

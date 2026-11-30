@@ -106,7 +106,6 @@ const outputSchema: StandardSchemaWithJSON<CreateTableResult | CreateTableError>
               code: {
                 enum: [
                   'MYSQL_DDL_INVALID_ARGUMENT',
-                  'MYSQL_DDL_DISABLED',
                   'MYSQL_DDL_FAILED',
                   'MYSQL_DDL_OUTCOME_UNKNOWN',
                   'MYSQL_DDL_PERMISSION_DENIED',
@@ -148,7 +147,6 @@ const outputSchema: StandardSchemaWithJSON<CreateTableResult | CreateTableError>
               code: {
                 enum: [
                   'MYSQL_DDL_INVALID_ARGUMENT',
-                  'MYSQL_DDL_DISABLED',
                   'MYSQL_DDL_FAILED',
                   'MYSQL_DDL_OUTCOME_UNKNOWN',
                   'MYSQL_DDL_PERMISSION_DENIED',

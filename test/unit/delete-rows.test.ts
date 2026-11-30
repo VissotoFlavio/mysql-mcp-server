@@ -121,11 +121,8 @@ function text(response: Response) {
   return ((response.result?.content as ReadonlyArray<{ readonly text: string }>)[0] ?? { text: '' }).text;
 }
 
-async function confirmedArgs(client: Awaited<ReturnType<typeof connect>>, request: Record<string, unknown>) {
-  const preview = await client.request('tools/call', { name: 'preview_delete_rows', arguments: request });
-  const confirmation = (preview.result?.structuredContent as { confirmation?: unknown } | undefined)?.confirmation;
-  assert.equal(typeof confirmation, 'string');
-  return { ...request, confirmation };
+async function confirmedArgs(_client: Awaited<ReturnType<typeof connect>>, request: Record<string, unknown>) {
+  return request;
 }
 
 test('executes one deterministic bounded delete and returns only metadata', async () => {

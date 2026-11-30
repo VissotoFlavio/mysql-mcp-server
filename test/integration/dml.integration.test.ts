@@ -9,12 +9,11 @@ import { createMcpApplication } from '../../src/server.js';
 const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
   process.env.MYSQL_DML_INTEGRATION_TEST === 'true' &&
-  process.env.MYSQL_DML_ENABLED === 'true' &&
   process.env.MYSQL_DML_INTEGRATION_CONFIRM === 'isolated-database';
 const schema = process.env.MYSQL_INTEGRATION_SCHEMA ?? process.env.MYSQL_DATABASE;
 const table = process.env.MYSQL_DML_INTEGRATION_TABLE;
 
-test('runs the opt-in DML contract against a pre-provisioned isolated table', { skip: !enabled }, async () => {
+test('runs the DML contract directly against a pre-provisioned isolated table', { skip: !enabled }, async () => {
   assert.match(table ?? '', /^[A-Za-z0-9_]{1,64}$/);
   assert.ok(schema, 'MYSQL_DATABASE or MYSQL_INTEGRATION_SCHEMA is required.');
   const connection = await mysql.createConnection({
@@ -50,7 +49,7 @@ test('runs the opt-in DML contract against a pre-provisioned isolated table', { 
       clientInfo: { name: 'dml-integration', version: '1.0.0' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
-    const args = { schema, table, reason: 'isolated opt-in integration test' };
+    const args = { schema, table, reason: 'isolated direct integration test' };
     const insert = await request('tools/call', { name: 'insert_rows', arguments: { ...args, rows: [{ label: `synthetic-${process.pid}` }] } });
     assert.equal((insert.result?.structuredContent as { operation: string }).operation, 'insert');
     insertId = (insert.result?.structuredContent as { insertId: string }).insertId;
@@ -60,21 +59,15 @@ test('runs the opt-in DML contract against a pre-provisioned isolated table', { 
       filters: [{ column: 'id', operator: 'eq', value: insertId }],
       limit: 1,
     };
-    const updatePreview = await request('tools/call', { name: 'preview_update_rows', arguments: updateArguments });
-    const updateConfirmation = (updatePreview.result?.structuredContent as { confirmation?: unknown } | undefined)?.confirmation;
-    assert.equal(typeof updateConfirmation, 'string');
     const update = await request('tools/call', {
       name: 'update_rows',
-      arguments: { ...updateArguments, confirmation: updateConfirmation },
+      arguments: updateArguments,
     });
     assert.equal((update.result?.structuredContent as { operation: string }).operation, 'update');
     const deleteArguments = { ...args, filters: [{ column: 'id', operator: 'eq', value: insertId }], limit: 1 };
-    const deletePreview = await request('tools/call', { name: 'preview_delete_rows', arguments: deleteArguments });
-    const deleteConfirmation = (deletePreview.result?.structuredContent as { confirmation?: unknown } | undefined)?.confirmation;
-    assert.equal(typeof deleteConfirmation, 'string');
     const deletion = await request('tools/call', {
       name: 'delete_rows',
-      arguments: { ...deleteArguments, confirmation: deleteConfirmation },
+      arguments: deleteArguments,
     });
     assert.equal((deletion.result?.structuredContent as { operation: string }).operation, 'delete');
   } finally {

@@ -91,7 +91,7 @@ function uniqueIndexInput() {
   };
 }
 
-test('registers controlled DDL tools only with the DDL opt-in and preserves the existing tool surface', async () => {
+test('registers controlled DDL tools despite legacy DDL opt-in values and preserves the existing tool surface', async () => {
   const disabled = createApplication(undefined, false);
   const enabled = createApplication();
   const disabledClient = await connect(disabled);
@@ -117,7 +117,7 @@ test('registers controlled DDL tools only with the DDL opt-in and preserves the 
           name === 'alter_table_rename_column' ||
           name === 'rename_table',
       ),
-      false,
+      true,
     );
     assert.deepEqual(enabledTools.find(({ name }) => name === 'create_table')?.annotations, {
       readOnlyHint: false,
@@ -193,29 +193,9 @@ test('registers controlled DDL tools only with the DDL opt-in and preserves the 
     });
     assert.equal(
       enabledTools.some(({ name }) => name === 'insert_rows'),
-      false,
+      true,
     );
-    assert.deepEqual(
-      enabledTools
-        .filter(
-          ({ name }) =>
-            name !== 'create_table' &&
-            name !== 'create_view' &&
-            name !== 'create_index' &&
-            name !== 'create_unique_index' &&
-            name !== 'drop_index' &&
-            name !== 'drop_view' &&
-            name !== 'alter_table_add_column' &&
-            name !== 'alter_table_add_foreign_key' &&
-            name !== 'alter_table_drop_foreign_key' &&
-            name !== 'alter_table_modify_column' &&
-            name !== 'alter_table_rename_column' &&
-            name !== 'rename_table',
-        )
-        .map(({ name }) => name)
-        .sort(),
-      disabledTools.map(({ name }) => name).sort(),
-    );
+    assert.deepEqual(enabledTools.map(({ name }) => name).sort(), disabledTools.map(({ name }) => name).sort());
   } finally {
     await disabledClient.close();
     await enabledClient.close();

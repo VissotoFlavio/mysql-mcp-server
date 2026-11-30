@@ -1,20 +1,10 @@
 import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
-import {
-  consumeTruncateTableMetadataAttestation,
-  TruncateTableMetadataError,
-  validateTruncateTableMetadata,
-  verifyTruncateTableMetadata,
-} from '../db/metadata.js';
+import { validateTruncateTableMetadata, verifyTruncateTableMetadata } from '../db/metadata.js';
 import { createTruncateTableStatement, DdlResultError, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
 
-import {
-  normalizeTruncateTableInput,
-  truncateTableInputJsonSchema,
-  truncateTableMetadataRevision,
-  type TruncateTableInput,
-} from './truncate-table-input.js';
+import { normalizeTruncateTableInput, truncateTableInputJsonSchema, type TruncateTableInput } from './truncate-table-input.js';
 
 const TRUNCATE_TABLE_EFFECTS = Object.freeze(['AUTO_INCREMENT_RESET', 'IMPLICIT_COMMIT_NO_ROLLBACK', 'METADATA_LOCKS'] as const);
 type TruncateTableEffect = (typeof TRUNCATE_TABLE_EFFECTS)[number];
@@ -28,7 +18,6 @@ type TruncateTableResult = Readonly<{
 type TruncateTableError = Readonly<{ code: string; message: string; retryAdvice?: 'VERIFY_STATE_BEFORE_RETRYING' }>;
 const TRUNCATE_TABLE_ERROR_CODES = [
   'MYSQL_DDL_INVALID_ARGUMENT',
-  'MYSQL_DDL_DISABLED',
   'MYSQL_DDL_FAILED',
   'MYSQL_DDL_OUTCOME_UNKNOWN',
   'MYSQL_DDL_PERMISSION_DENIED',
@@ -65,12 +54,10 @@ function record(value: unknown): value is Record<string, unknown> {
 function validInput(value: unknown): value is TruncateTableInput {
   return (
     record(value) &&
-    Object.keys(value).length === 4 &&
+    Object.keys(value).length === 3 &&
     typeof value.schema === 'string' &&
     typeof value.table === 'string' &&
-    typeof value.reason === 'string' &&
-    typeof value.confirmation === 'string' &&
-    /^TRUNCATE_TABLE:[0-9a-f]{64}$/u.test(value.confirmation)
+    typeof value.reason === 'string'
   );
 }
 
@@ -176,7 +163,7 @@ export function registerTruncateTableTool(server: McpServer, mysql: ConnectionLa
     {
       title: 'Truncate one bounded MySQL table',
       description:
-        'Truncates one explicitly confirmed base table after a target-bound metadata revision and foreign-key preflight. The operation resets AUTO_INCREMENT, commits implicitly without rollback, acquires metadata locks, is destructive and audited, requires separate DDL opt-in, and is never retried automatically.',
+        'Truncates one bounded base table after a foreign-key preflight. The operation resets AUTO_INCREMENT, commits implicitly without rollback, acquires metadata locks, is destructive and audited, and is never retried automatically.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -185,11 +172,6 @@ export function registerTruncateTableTool(server: McpServer, mysql: ConnectionLa
       try {
         const normalized = normalizeTruncateTableInput(input);
         return await withTruncateTableExecutionLock(`${normalized.schema}\u0000${normalized.table}`, async () => {
-          if (!mysql.truncateTableMetadataComplete)
-            throw new TruncateTableMetadataError(
-              'MYSQL_DDL_METADATA_INVALID',
-              'TRUNCATE TABLE metadata visibility must be explicitly confirmed by the operator.',
-            );
           let expectedShapeFingerprint: string | undefined;
           const [result, operationId] = await mysql.ddl.executeTruncateTableWithOperationId(
             createTruncateTableStatement(normalized),
@@ -203,13 +185,7 @@ export function registerTruncateTableTool(server: McpServer, mysql: ConnectionLa
             },
             async (connection) => {
               const metadata = await validateTruncateTableMetadata(connection, normalized);
-              if (truncateTableMetadataRevision(normalized.confirmation) !== metadata.metadataRevision)
-                throw new TruncateTableMetadataError(
-                  'MYSQL_DDL_METADATA_INVALID',
-                  'The TRUNCATE TABLE confirmation is stale for the current metadata.',
-                );
               expectedShapeFingerprint = metadata.shapeFingerprint;
-              consumeTruncateTableMetadataAttestation(normalized.schema, normalized.table, metadata.metadataRevision);
             },
           );
           const response: TruncateTableResult = Object.freeze({

@@ -36,21 +36,11 @@ import { CreateTableInputValidationError, normalizeCreateTableInput, type Create
 import { normalizeCreateUniqueIndexInput, type CreateUniqueIndexInput } from '../tools/create-unique-index-input.js';
 import { CreateViewInputValidationError, normalizeCreateViewInput, type CreateViewInput } from '../tools/create-view-input.js';
 import { DropIndexInputValidationError, normalizeDropIndexInput, type DropIndexInput } from '../tools/drop-index-input.js';
-import {
-  DropSchemaInputValidationError,
-  dropSchemaMetadataRevision,
-  normalizeDropSchemaInput,
-  type DropSchemaInput,
-} from '../tools/drop-schema-input.js';
-import { DropTableInputValidationError, dropTableMetadataRevision, normalizeDropTableInput, type DropTableInput } from '../tools/drop-table-input.js';
+import { DropSchemaInputValidationError, normalizeDropSchemaInput, type DropSchemaInput } from '../tools/drop-schema-input.js';
+import { DropTableInputValidationError, normalizeDropTableInput, type DropTableInput } from '../tools/drop-table-input.js';
 import { DropViewInputValidationError, normalizeDropViewInput, type DropViewInput } from '../tools/drop-view-input.js';
 import { RenameTableInputValidationError, normalizeRenameTableInput, type RenameTableInput } from '../tools/rename-table-input.js';
-import {
-  TruncateTableInputValidationError,
-  normalizeTruncateTableInput,
-  truncateTableMetadataRevision,
-  type TruncateTableInput,
-} from '../tools/truncate-table-input.js';
+import { TruncateTableInputValidationError, normalizeTruncateTableInput, type TruncateTableInput } from '../tools/truncate-table-input.js';
 
 import { classifyDdlDriverCode } from './ddl-error-codes.js';
 import {
@@ -73,7 +63,7 @@ import {
   TruncateTableMetadataError,
   TruncateTableVerificationError,
 } from './metadata.js';
-import { ConnectionError, DdlDisabledError, DdlDriverError, DdlResultError, QueryTimeoutError } from './pool.js';
+import { ConnectionError, DdlDriverError, DdlResultError, QueryTimeoutError } from './pool.js';
 import { DdlPolicyError } from './sql-policy.js';
 
 export type DdlAuditResult = 'succeeded' | 'rejected' | 'failed' | 'indeterminate';
@@ -100,7 +90,6 @@ export interface SafeDdlOutcome {
   readonly result: DdlAuditResult;
   readonly code:
     | 'MYSQL_DDL_INVALID_ARGUMENT'
-    | 'MYSQL_DDL_DISABLED'
     | 'MYSQL_DDL_FAILED'
     | 'MYSQL_DDL_OUTCOME_UNKNOWN'
     | 'MYSQL_DDL_PERMISSION_DENIED'
@@ -188,7 +177,6 @@ const INVALID_REQUEST: NormalizedRequest = Object.freeze({ operation: 'invalid',
 const DEFAULT_WRITER: DdlAuditWriter = (line) => process.stderr.write(`${line}\n`);
 const OUTCOMES = {
   invalid: { result: 'rejected', code: 'MYSQL_DDL_INVALID_ARGUMENT', message: 'The DDL request is invalid.' },
-  disabled: { result: 'rejected', code: 'MYSQL_DDL_DISABLED', message: 'DDL execution is disabled.' },
   failed: { result: 'failed', code: 'MYSQL_DDL_FAILED', message: 'The DDL operation failed.' },
   unknown: {
     result: 'indeterminate',
@@ -448,34 +436,27 @@ function canonicalRequest(request: NormalizedRequest): object {
                     }
                   : request.operation === 'drop_index'
                     ? { index: (input as DropIndexInput).index }
-                    : request.operation === 'create_schema' || request.operation === 'drop_view'
+                    : request.operation === 'create_schema' ||
+                        request.operation === 'drop_view' ||
+                        request.operation === 'drop_table' ||
+                        request.operation === 'drop_schema' ||
+                        request.operation === 'truncate_table'
                       ? {}
-                      : request.operation === 'drop_table'
-                        ? { metadataRevision: dropTableMetadataRevision((input as DropTableInput).confirmation) }
-                        : request.operation === 'drop_schema'
-                          ? {
-                              metadataRevision:
-                                (input as DropSchemaInput).confirmation === undefined
-                                  ? undefined
-                                  : dropSchemaMetadataRevision((input as DropSchemaInput).confirmation!),
-                            }
-                          : request.operation === 'truncate_table'
-                            ? { metadataRevision: truncateTableMetadataRevision((input as TruncateTableInput).confirmation) }
-                            : {
-                                columns:
-                                  request.operation === 'create_view'
-                                    ? (input as CreateViewInput).definition.columns
-                                    : inputWithColumns.columns.map((column) =>
-                                        typeof column === 'string'
-                                          ? column
-                                          : {
-                                              name: column.name,
-                                              type: column.type,
-                                              nullable: column.nullable,
-                                              autoIncrement: column.autoIncrement === true,
-                                            },
-                                      ),
-                              }),
+                      : {
+                          columns:
+                            request.operation === 'create_view'
+                              ? (input as CreateViewInput).definition.columns
+                              : inputWithColumns.columns.map((column) =>
+                                  typeof column === 'string'
+                                    ? column
+                                    : {
+                                        name: column.name,
+                                        type: column.type,
+                                        nullable: column.nullable,
+                                        autoIncrement: column.autoIncrement === true,
+                                      },
+                                ),
+                        }),
     ...(request.operation === 'create_table' ? { primaryKey: (input as CreateTableInput).primaryKey } : {}),
   };
 }
@@ -509,7 +490,6 @@ export function toSafeDdlOutcome(error: unknown, submitted = false): SafeDdlOutc
       safeInstanceOf(error, DdlAuditInputError)
     )
       return OUTCOMES.invalid;
-    if (safeInstanceOf(error, DdlDisabledError)) return OUTCOMES.disabled;
     if (safeInstanceOf(error, CreateSchemaMetadataError)) {
       return (error as CreateSchemaMetadataError).code === 'MYSQL_DDL_SCHEMA_EXISTS' ? OUTCOMES.schemaExists : OUTCOMES.metadata;
     }

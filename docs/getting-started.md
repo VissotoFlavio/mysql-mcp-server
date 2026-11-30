@@ -70,7 +70,7 @@ Restart or reload the MCP client after adding or changing the server entry. Do n
 
 ## 4. Run the first read-only session
 
-With the default `MYSQL_DML_ENABLED=false` and `MYSQL_DDL_ENABLED=false`, use these prompts in order:
+All structured tools are available at startup. For the first session, use these read-only prompts in order:
 
 1. “List the MySQL schemas and tables available to this account.”
 2. “Choose one accessible table from that result and describe its columns and keys. Do not assume a schema or table name.”
@@ -82,8 +82,8 @@ The expected read-only tools are `list_accessible_schemas`, `list_accessible_tab
 
 Every read-only query must contain a literal `LIMIT` from 0 through 100 and use bound `parameters`; `LIMIT 5` is the illustrative first-query value above. Do not assume a primary key, timestamp, or “latest” ordering column. If the discovered table has no suitable deterministic ordering columns, use a metadata-only session or ask the operator to choose an appropriate bounded query. A name such as `demo_catalog.sample_records` is only an optional example for a demonstration database created beforehand, not a prerequisite. Do not ask the server to execute arbitrary SQL, remove the limit, export unrestricted data, or bypass the MySQL account's privileges.
 
-Maintainers can validate the recommended path from the generated release artifact without a database or credentials with `npm run test:package-smoke`. The opt-in smoke test packs the project, installs the `.tgz` in a temporary directory, copies the template from the installed package, starts the installed `dist/server.js` over stdio, and verifies the handshake plus the five default read-only tools.
+Maintainers can validate the recommended path from the generated release artifact without a database or credentials with `npm run test:package-smoke`. The smoke test packs the project, installs the `.tgz` in a temporary directory, copies the template from the installed package, starts the installed `dist/server.js` over stdio, and verifies the handshake plus the full structured tool inventory.
 
 ## If the first prompt fails
 
-Use [Troubleshooting](troubleshooting.md). The safe first checks are the Node version, absolute paths, presence of the four required environment values, client reload, MySQL reachability, and effective grants. Do not solve an access error by using root, enabling write flags, disabling TLS verification, or retrying an uncertain mutation.
+Use [Troubleshooting](troubleshooting.md). The safe first checks are the Node version, absolute paths, presence of the four required environment values, client reload, MySQL reachability, and effective grants. Do not solve an access error by using root, changing grants without authorization, disabling TLS verification, or retrying an uncertain mutation.

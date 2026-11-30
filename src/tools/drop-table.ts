@@ -1,10 +1,10 @@
 import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
-import { consumeDropTableMetadataAttestation, DropTableMetadataError, validateDropTableMetadata, verifyDropTableMetadata } from '../db/metadata.js';
+import { validateDropTableMetadata, verifyDropTableMetadata } from '../db/metadata.js';
 import { createDropTableStatement, DdlResultError, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
 
-import { dropTableInputJsonSchema, dropTableMetadataRevision, normalizeDropTableInput, type DropTableInput } from './drop-table-input.js';
+import { dropTableInputJsonSchema, normalizeDropTableInput, type DropTableInput } from './drop-table-input.js';
 
 type DropTableResult = Readonly<{
   operation: 'drop_table';
@@ -15,7 +15,6 @@ type DropTableResult = Readonly<{
 type DropTableError = Readonly<{ code: string; message: string; retryAdvice?: 'VERIFY_STATE_BEFORE_RETRYING' }>;
 const DROP_TABLE_ERROR_CODES = [
   'MYSQL_DDL_INVALID_ARGUMENT',
-  'MYSQL_DDL_DISABLED',
   'MYSQL_DDL_FAILED',
   'MYSQL_DDL_OUTCOME_UNKNOWN',
   'MYSQL_DDL_PERMISSION_DENIED',
@@ -52,12 +51,10 @@ function record(value: unknown): value is Record<string, unknown> {
 function validInput(value: unknown): value is DropTableInput {
   return (
     record(value) &&
-    Object.keys(value).length === 4 &&
+    Object.keys(value).length === 3 &&
     typeof value.schema === 'string' &&
     typeof value.table === 'string' &&
-    typeof value.reason === 'string' &&
-    typeof value.confirmation === 'string' &&
-    /^DROP_TABLE:[0-9a-f]{64}$/u.test(value.confirmation)
+    typeof value.reason === 'string'
   );
 }
 
@@ -154,7 +151,7 @@ export function registerDropTableTool(server: McpServer, mysql: ConnectionLayerB
     {
       title: 'Drop one bounded MySQL table',
       description:
-        'Drops one explicitly confirmed base table after a target-bound metadata revision and dependency preflight. The operation is irreversible, destructive, audited, requires separate DDL opt-in, and is never retried automatically.',
+        'Drops one bounded base table after a dependency preflight. The operation is irreversible, destructive, audited, and is never retried automatically.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -163,11 +160,6 @@ export function registerDropTableTool(server: McpServer, mysql: ConnectionLayerB
       try {
         const normalized = normalizeDropTableInput(input);
         return await withDropTableExecutionLock(`${normalized.schema}\u0000${normalized.table}`, async () => {
-          if (!mysql.dropTableMetadataComplete)
-            throw new DropTableMetadataError(
-              'MYSQL_DDL_METADATA_INVALID',
-              'DROP TABLE metadata visibility must be explicitly confirmed by the operator.',
-            );
           const [result, operationId] = await mysql.ddl.executeDropTableWithOperationId(
             createDropTableStatement(normalized),
             async () => {
@@ -178,10 +170,7 @@ export function registerDropTableTool(server: McpServer, mysql: ConnectionLayerB
               }
             },
             async (connection) => {
-              const metadata = await validateDropTableMetadata(connection, normalized);
-              if (dropTableMetadataRevision(normalized.confirmation) !== metadata.metadataRevision)
-                throw new DropTableMetadataError('MYSQL_DDL_METADATA_INVALID', 'The DROP TABLE confirmation is stale for the current metadata.');
-              consumeDropTableMetadataAttestation(normalized.schema, normalized.table, metadata.metadataRevision);
+              await validateDropTableMetadata(connection, normalized);
             },
           );
           const response: DropTableResult = Object.freeze({
