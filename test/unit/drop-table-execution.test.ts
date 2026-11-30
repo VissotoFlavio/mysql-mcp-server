@@ -42,6 +42,46 @@ const description = {
   table: { schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' },
   columns: [{ columnName: 'id', dataType: 'bigint', isNullable: false, columnKey: 'PRI' }],
 };
+
+test('advertises drop_table only when DDL and both destructive opt-ins are enabled', async () => {
+  for (const [environment, expected] of [
+    [{}, false],
+    [{ MYSQL_DDL_ENABLED: 'true' }, false],
+    [{ MYSQL_DDL_ENABLED: 'true', MYSQL_DDL_DROP_TABLE_ENABLED: 'true' }, false],
+    [
+      {
+        MYSQL_DDL_ENABLED: 'true',
+        MYSQL_DDL_DROP_TABLE_ENABLED: 'true',
+        MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE: 'true',
+      },
+      true,
+    ],
+  ] as const) {
+    const application = createMcpApplication({
+      environment: validEnvironment(environment),
+      driver: {
+        createPool: () =>
+          ({
+            async query() {
+              return [[]];
+            },
+            async end() {},
+          }) as never,
+      },
+    });
+    const client = await connect(application);
+    try {
+      const listed = (await client.request('tools/list', {})).result?.tools as readonly { name: string }[];
+      assert.equal(
+        listed.some(({ name }) => name === 'drop_table'),
+        expected,
+      );
+    } finally {
+      await application.close();
+    }
+  }
+});
+
 test('drop_table is capability-gated, revision-bound, canonical, verified, and sanitized', async () => {
   let executed = false;
   let executeCalls = 0;

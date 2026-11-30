@@ -202,9 +202,15 @@ test('loads the separate DROP TABLE opt-in and metadata completeness attestation
     true,
   );
   assert.equal(loadConnectionConfig(validEnvironment({ MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE: 'true' })).dropTableMetadataComplete, false);
+  const secret = 'synthetic-password-that-must-not-appear';
   assert.throws(
-    () => loadConnectionConfig(validEnvironment({ MYSQL_DDL_DROP_TABLE_ENABLED: 'TRUE' })),
-    /MYSQL_DDL_DROP_TABLE_ENABLED must be true or false/,
+    () => loadConnectionConfig(validEnvironment({ MYSQL_PASSWORD: secret, MYSQL_DDL_DROP_TABLE_ENABLED: 'TRUE' })),
+    (error: unknown) => {
+      assert(error instanceof ConfigurationError);
+      assert.equal(error.message, 'Invalid MySQL configuration: MYSQL_DDL_DROP_TABLE_ENABLED must be true or false.');
+      assert.doesNotMatch(error.message, new RegExp(secret));
+      return true;
+    },
   );
   assert.throws(
     () => loadConnectionConfig(validEnvironment({ MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE: 'TRUE' })),
