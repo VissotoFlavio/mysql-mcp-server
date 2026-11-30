@@ -33,38 +33,41 @@ npm install --omit=dev --prefix 'C:\path\to\mysql-mcp-server' 'C:\path\to\downlo
 
 The package includes `dist/server.js` and the official `.env.example`. The package is not published to npm; do not replace the release asset with `npx mysql-mcp-server`.
 
-## 2. Configure the minimum safe environment
+## 2. Create the local profile configuration
 
-Copy the packaged template to an untracked `.env` file and fill only the four required values first:
+Run the explicit interactive setup command from a terminal. It creates one per-user, untracked configuration file at `~/.mysql-mcp-server/profiles.json` (or `%USERPROFILE%\.mysql-mcp-server\profiles.json` on Windows). The wizard asks for a profile name, host, port, database, user, and either a password environment-variable name or a hidden local password. It does not connect to MySQL or create database users, grants, schemas, or data.
 
 POSIX shell:
 
 ```bash
-cp "/absolute/path/to/mysql-mcp-server/node_modules/mysql-mcp-server/.env.example" "/absolute/path/to/mysql-mcp-server/.env"
+node "/absolute/path/to/mysql-mcp-server/node_modules/mysql-mcp-server/dist/server.js" init-config
 ```
 
 Windows PowerShell:
 
 ```powershell
-Copy-Item 'C:\path\to\mysql-mcp-server\node_modules\mysql-mcp-server\.env.example' 'C:\path\to\mysql-mcp-server\.env'
+node 'C:\path\to\mysql-mcp-server\node_modules\mysql-mcp-server\dist\server.js' init-config
 ```
 
-Set `MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD` in that local file. Optional settings are commented out because a present-but-empty value is invalid; an absent optional variable selects the documented default. Keep DML, DDL, integration, and destructive flags disabled unless a separate controlled workflow authorizes them.
+The default password source is an environment-variable name, which keeps the password out of the file. The optional local-password choice is written only after confirmation and the file is created with owner-only permissions on platforms that support POSIX permissions. Do not paste credentials into client JSON, terminal evidence, or versioned files.
 
-Never commit `.env`, place credentials in client JSON, or print the file. Prefer a secret/environment injection mechanism from the process supervisor when one is available.
+See [Configuration](configuration.md) for the profile schema, TLS fields, managed-file override, automated direct-environment alternative, verification, and removal flow.
 
 ## 3. Register the local MCP process
 
-The process is stdio-only. Use `node` with `--env-file` so the environment is loaded before the server starts:
+The process is stdio-only. Start the selected profile with `node`:
 
 ```text
 command: node
 args:
-  --env-file="/absolute/path/to/mysql-mcp-server/.env"
   "/absolute/path/to/mysql-mcp-server/node_modules/mysql-mcp-server/dist/server.js"
+  --profile
+  readonly
 ```
 
-The equivalent Codex entry is documented in [clients/codex.md](clients/codex.md). A generic JSON example is shown in the README for clients that use that shape; treat it as illustrative because clients use different configuration paths and key names.
+The equivalent Codex entry is documented in [clients/codex.md](clients/codex.md). A generic JSON example is shown in the README for clients that use that shape; treat it as illustrative because clients use different configuration paths and key names. If no profile is passed, the configuration's `defaultProfile` is selected.
+
+Automation may instead provide the complete direct `MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD` environment set (for example through an untracked `.env` file and `node --env-file=...`). Do not combine profile configuration with any direct `MYSQL_*` connection setting.
 
 Restart or reload the MCP client after adding or changing the server entry. Do not run the command expecting a web page or a startup banner: stdout carries MCP protocol messages and operational logs belong on stderr.
 
@@ -86,4 +89,4 @@ Maintainers can validate the recommended path from the generated release artifac
 
 ## If the first prompt fails
 
-Use [Troubleshooting](troubleshooting.md). The safe first checks are the Node version, absolute paths, presence of the four required environment values, client reload, MySQL reachability, and effective grants. Do not solve an access error by using root, changing grants without authorization, disabling TLS verification, or retrying an uncertain mutation.
+Use [Troubleshooting](troubleshooting.md). The safe first checks are the Node version, absolute paths, selected local profile, client reload, `verify-config` from a terminal, MySQL reachability, and effective grants. Do not solve an access error by using root, changing grants without authorization, disabling TLS verification, or retrying an uncertain mutation.

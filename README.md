@@ -25,7 +25,9 @@ Read-only discovery is bounded: schema and table listings use short-lived opaque
 
 ## Setup
 
-Copy `.env.example` to a local untracked file and provide `MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD`. Optional settings cover pool limits, timeouts, and TLS only. Do not commit credentials, connection strings, or real database identifiers.
+Run `mysql-mcp-server init-config` from an interactive terminal to create the per-user local profile at `~/.mysql-mcp-server/profiles.json` (the equivalent location below the Windows user profile on Windows). The wizard stores either a password environment-variable reference or, after a hidden prompt and confirmation, a locally protected password. It never connects to MySQL or changes database users, grants, schema, or data.
+
+Use `mysql-mcp-server --profile <name>` in the MCP client launch configuration; `defaultProfile` is used when no profile is named. Existing automation may instead supply the complete direct `MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD` environment set. Do not combine the two forms, commit credentials, connection strings, or real database identifiers.
 
 See [configuration](docs/configuration.md), [Codex setup](docs/clients/codex.md), and the [sanitized workflow](docs/sanitized-workflow-demo.md).
 

@@ -1,6 +1,47 @@
 # Configuration
 
-The server reads only one MySQL connection profile. Write capabilities are always advertised as bounded, structured MCP tools; MySQL privileges are the authorization boundary.
+The server starts from one selected MySQL connection profile. By default it reads the per-user local file `~/.mysql-mcp-server/profiles.json`; on Windows, this resolves beneath `%USERPROFILE%`. This keeps each installation independent while using the same home-relative convention on Windows, macOS, and Linux. Write capabilities are always advertised as bounded, structured MCP tools; MySQL privileges are the authorization boundary.
+
+## Local profile setup
+
+Run `mysql-mcp-server init-config` in an interactive terminal before registering the MCP server. The wizard asks for one profile and requires confirmation before it writes the standard local file. It is deliberately unavailable while the server is running over MCP stdio, never overwrites an existing file, does not test connectivity, and does not create or change MySQL users, grants, schemas, or data.
+
+Use `--profile <name>` to select a configured profile; otherwise `defaultProfile` is used. Profile names are limited to letters, digits, `_`, and `-`. The strict JSON schema supports only known connection settings—there are no URLs, DSNs, arbitrary driver options, arbitrary environment interpolation, or dynamic connection routing.
+
+```json
+{
+  "version": 1,
+  "defaultProfile": "readonly",
+  "profiles": {
+    "readonly": {
+      "host": "mysql.example.test",
+      "port": 3306,
+      "database": "example_catalog",
+      "user": "mcp_reader",
+      "passwordEnv": "MYSQL_MCP_READER_PASSWORD",
+      "tls": {
+        "enabled": true,
+        "caFile": "/local/path/to/ca.pem"
+      }
+    }
+  }
+}
+```
+
+Each profile requires `host`, `database`, `user`, and exactly one password source:
+
+- `passwordEnv` is the recommended name of an externally supplied environment variable. The variable's value is read only at process start and is never written to output.
+- `password` is an optional local secret written by the wizard only after a hidden prompt and confirmation. Keep the standard file local and private; on POSIX the server rejects a profile file readable by group or other users.
+
+Optional numeric fields are `port`, `poolLimit`, `queueLimit`, `connectTimeoutMs`, `queryTimeoutMs`, and `idleTimeoutMs`; they use the same bounds and defaults as the direct environment variables below. Optional `tls` fields are `enabled`, `caFile`, `certFile`, and `keyFile`. Certificate files require `enabled: true`; peer verification is always enabled.
+
+For a centrally managed local file, set `MYSQL_MCP_CONFIG_FILE` to an absolute local path. The server requires a regular, non-symlink file and applies the same POSIX privacy check. `init-config` and `remove-config` intentionally never write or delete this override.
+
+Run `mysql-mcp-server verify-config [--profile <name>]` explicitly from a terminal to test only connectivity. It opens and closes a MySQL connection without reading rows or changing MySQL state. Use `mysql-mcp-server remove-config` to request removal of only the standard profile file; it asks for confirmation, or accepts `--yes` for an explicitly scripted local removal. Package uninstallation does not automatically remove any configuration file.
+
+## Direct environment for automation
+
+Existing automation can continue to provide direct environment configuration. If any direct MySQL connection variable is present, all of `MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD` must be present and the local profile is not read. The server rejects partial direct configuration rather than mixing it with profile fields.
 
 | Variable                        | Required | Default | Purpose                                            |
 | ------------------------------- | -------- | ------- | -------------------------------------------------- |

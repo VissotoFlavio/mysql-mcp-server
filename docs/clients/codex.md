@@ -1,6 +1,8 @@
 # Codex client setup
 
-Configure the MCP launcher with the connection variables from [configuration](../configuration.md). Keep credentials in an untracked local file or the environment provided by your launcher; never commit them or paste them into pull requests.
+Configure the MCP launcher with the per-user profile from [configuration](../configuration.md). Run `mysql-mcp-server init-config` in a terminal first, then pass `--profile <name>` after the server path in the launcher arguments (or rely on `defaultProfile`). The wizard is never shown over MCP stdio. Keep credentials in the local profile file or the environment provided by your launcher; never commit them or paste them into pull requests.
+
+Automation may use the complete direct `MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD` environment set instead. It must not mix those connection variables with a local profile.
 
 No capability flags are required. Remove legacy entries such as `MYSQL_DML_ENABLED`, `MYSQL_DDL_ENABLED`, `MYSQL_DDL_DROP_TABLE_ENABLED`, metadata-completeness flags, and drop-schema allowlists. They do not control the current server.
 
