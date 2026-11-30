@@ -1,10 +1,10 @@
 import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
-import { DropViewMetadataError, validateDropViewMetadata, verifyDropViewMetadata } from '../db/metadata.js';
+import { validateDropViewMetadata, verifyDropViewMetadata } from '../db/metadata.js';
 import { createDropViewStatement, DdlResultError, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
 
-import { DROP_VIEW_CONFIRMATION, dropViewInputJsonSchema, normalizeDropViewInput, type DropViewInput } from './drop-view-input.js';
+import { dropViewInputJsonSchema, normalizeDropViewInput, type DropViewInput } from './drop-view-input.js';
 
 type DropViewResult = Readonly<{
   operation: 'drop_view';
@@ -15,7 +15,6 @@ type DropViewResult = Readonly<{
 type DropViewError = Readonly<{ code: string; message: string; retryAdvice?: 'VERIFY_STATE_BEFORE_RETRYING' }>;
 const DROP_VIEW_ERROR_CODES = [
   'MYSQL_DDL_INVALID_ARGUMENT',
-  'MYSQL_DDL_DISABLED',
   'MYSQL_DDL_FAILED',
   'MYSQL_DDL_OUTCOME_UNKNOWN',
   'MYSQL_DDL_PERMISSION_DENIED',
@@ -34,11 +33,10 @@ function record(value: unknown): value is Record<string, unknown> {
 function validInput(value: unknown): value is DropViewInput {
   return (
     record(value) &&
-    Object.keys(value).length === 4 &&
+    Object.keys(value).length === 3 &&
     typeof value.schema === 'string' &&
     typeof value.view === 'string' &&
-    typeof value.reason === 'string' &&
-    value.confirmation === DROP_VIEW_CONFIRMATION
+    typeof value.reason === 'string'
   );
 }
 
@@ -138,7 +136,7 @@ export function registerDropViewTool(server: McpServer, mysql: ConnectionLayerBu
     {
       title: 'Drop one bounded MySQL view',
       description:
-        'Drops one explicitly confirmed view after metadata and known-dependency preflight and post-execution verification. The operation is destructive, audited, requires DDL opt-in, and is never retried automatically.',
+        'Drops one bounded view after metadata and known-dependency preflight and post-execution verification. The operation is destructive, audited, and is never retried automatically.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -146,11 +144,6 @@ export function registerDropViewTool(server: McpServer, mysql: ConnectionLayerBu
     async (input) => {
       try {
         const normalized = normalizeDropViewInput(input);
-        if (!mysql.dropViewMetadataComplete)
-          throw new DropViewMetadataError(
-            'MYSQL_DDL_METADATA_INVALID',
-            'DROP VIEW metadata visibility must be explicitly confirmed by the operator.',
-          );
         await validateDropViewMetadata(mysql, normalized.schema, normalized.view);
         const [result, operationId] = await mysql.ddl.executeDropViewWithOperationId(createDropViewStatement(normalized), async () => {
           try {

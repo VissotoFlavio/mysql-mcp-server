@@ -6,9 +6,7 @@ import { assertDropTableSql } from '../../src/db/sql-policy.js';
 import { normalizeDropTableInput } from '../../src/tools/drop-table-input.js';
 
 test('renders only the canonical single-target DROP TABLE statement', () => {
-  const statement = buildDropTableStatement(
-    normalizeDropTableInput({ schema: 'app', table: 'orders', reason: 'Remove it.', confirmation: `DROP_TABLE:${'a'.repeat(64)}` }),
-  );
+  const statement = buildDropTableStatement(normalizeDropTableInput({ schema: 'app', table: 'orders', reason: 'Remove it.' }));
   assert.equal(statement.sql, 'DROP TABLE `app`.`orders`');
   assert.doesNotThrow(() => assertDropTableSql(statement.sql));
   for (const sql of [

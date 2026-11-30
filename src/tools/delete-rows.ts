@@ -3,10 +3,9 @@ import type { ResultSetHeader } from 'mysql2';
 
 import { toSafeDmlOutcome } from '../db/dml-audit.js';
 import { MAX_DML_FILTER_IN_VALUES, MAX_DML_FILTERS, MAX_DML_LIMIT, normalizeDmlFilters, type DmlFilter } from '../db/dml-builder.js';
-import { createDmlMetadataRevision, validateDmlMetadata } from '../db/metadata.js';
+import { validateDmlMetadata } from '../db/metadata.js';
 import { createAuditedDmlStatement, type ConnectionLayerBundle, type DmlStatement, wasDmlSubmitted } from '../db/pool.js';
 
-import { consumeDmlConfirmation, DmlConfirmationError } from './dml-confirmation.js';
 import {
   assertDmlPayloadSize,
   DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN,
@@ -26,9 +25,8 @@ type DeleteRowsInput = Readonly<{
   filters: readonly DmlFilter[];
   limit: number;
   reason: string;
-  confirmation: string;
 }>;
-export type NormalizedDeleteRowsInput = Readonly<{ target: DmlTarget; filters: readonly DmlFilter[]; limit: number; confirmation: string }>;
+export type NormalizedDeleteRowsInput = Readonly<{ target: DmlTarget; filters: readonly DmlFilter[]; limit: number }>;
 type DeleteRowsResult = Readonly<{
   operation: 'delete';
   operationId: string;
@@ -77,7 +75,7 @@ const deleteRowsInputSchema: StandardSchemaWithJSON<DeleteRowsInput> = {
     version: 1,
     vendor: 'mysql-mcp-server',
     validate(value: unknown) {
-      if (!isRecord(value) || Object.keys(value).length !== 6) return { issues: [{ message: 'Invalid arguments for delete_rows.' }] };
+      if (!isRecord(value) || Object.keys(value).length !== 5) return { issues: [{ message: 'Invalid arguments for delete_rows.' }] };
       return { value: value as DeleteRowsInput };
     },
     jsonSchema: { input: () => deleteRowsInputJsonSchema(), output: () => deleteRowsInputJsonSchema() },
@@ -104,7 +102,7 @@ function deleteRowsInputJsonSchema(): Record<string, unknown> {
     'x-maxParameters': MAX_DML_PARAMETERS,
     'x-maxPayloadBytes': MAX_DML_PAYLOAD_BYTES,
     additionalProperties: false,
-    required: ['schema', 'table', 'filters', 'limit', 'reason', 'confirmation'],
+    required: ['schema', 'table', 'filters', 'limit', 'reason'],
     properties: {
       schema: { type: 'string', minLength: 1, maxLength: MAX_DML_IDENTIFIER_LENGTH, pattern: DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN },
       table: { type: 'string', minLength: 1, maxLength: MAX_DML_IDENTIFIER_LENGTH, pattern: DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN },
@@ -116,7 +114,6 @@ function deleteRowsInputJsonSchema(): Record<string, unknown> {
         maxLength: MAX_DML_REASON_LENGTH,
         pattern: `^(?=.*\\S)${DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN.slice(1)}`,
       },
-      confirmation: { type: 'string', minLength: 1, maxLength: 68, pattern: '^DML:[0-9a-f]{64}$' },
     },
   };
 }
@@ -149,11 +146,9 @@ function deleteRowsOutputJsonSchema(): Record<string, unknown> {
     ],
   };
 }
-export function normalizeDeleteRowsInput(value: unknown, requireConfirmation = true): NormalizedDeleteRowsInput {
+export function normalizeDeleteRowsInput(value: unknown): NormalizedDeleteRowsInput {
   assertDmlPayloadSize(value, 'input');
-  const fields = requireConfirmation
-    ? ['schema', 'table', 'filters', 'limit', 'reason', 'confirmation']
-    : ['schema', 'table', 'filters', 'limit', 'reason'];
+  const fields = ['schema', 'table', 'filters', 'limit', 'reason'];
   if (!isRecord(value) || Object.keys(value).length !== fields.length || Object.keys(value).some((key) => !fields.includes(key)))
     throw new DmlInputValidationError('invalid_value', 'input');
   const snapshot = structuredClone(value) as Record<string, unknown>;
@@ -162,20 +157,9 @@ export function normalizeDeleteRowsInput(value: unknown, requireConfirmation = t
   const limit = snapshot.limit;
   if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_DML_LIMIT)
     throw new DmlInputValidationError('invalid_value', 'input');
-  if (requireConfirmation && typeof snapshot.confirmation !== 'string') throw new DmlInputValidationError('invalid_value', 'input');
-  return { target, filters, limit, confirmation: requireConfirmation ? (snapshot.confirmation as string) : '' };
-}
-export function deleteRowsConfirmationRequest(input: NormalizedDeleteRowsInput): object {
-  return { operation: 'delete', target: input.target, filters: input.filters, limit: input.limit };
+  return { target, filters, limit };
 }
 function errorResult(error: unknown) {
-  if (error instanceof DmlConfirmationError) {
-    const structuredContent = {
-      code: 'MYSQL_DML_CONFIRMATION_INVALID',
-      message: 'A current confirmation from the matching DML preview is required.',
-    };
-    return { content: [{ type: 'text' as const, text: structuredContent.message }], structuredContent, isError: true };
-  }
   const outcome = toSafeDmlOutcome(error, wasDmlSubmitted(error));
   const structuredContent =
     outcome.retryAdvice === undefined
@@ -189,7 +173,7 @@ export function registerDeleteRowsTool(server: McpServer, mysql: ConnectionLayer
     'delete_rows',
     {
       title: 'Delete selected rows from a MySQL table',
-      description: `Deletes bounded selected rows from one validated MySQL base table using one prepared statement. The operation is destructive, non-idempotent, audited, and requires DML opt-in; cascades remain the schema's responsibility.`,
+      description: `Deletes bounded selected rows from one validated MySQL base table using one prepared statement. The operation is destructive, non-idempotent, audited, and executes directly with the supplied structured input; cascades remain the schema's responsibility.`,
       inputSchema: deleteRowsInputSchema,
       outputSchema: deleteRowsOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -198,7 +182,6 @@ export function registerDeleteRowsTool(server: McpServer, mysql: ConnectionLayer
       try {
         const normalized = normalizeDeleteRowsInput(input);
         const metadata = await validateDmlMetadata(mysql, normalized.target.schema, normalized.target.table, [], { operation: 'delete' });
-        consumeDmlConfirmation(mysql, normalized.confirmation, deleteRowsConfirmationRequest(normalized), createDmlMetadataRevision(metadata));
         const statementInput = {
           target: normalized.target,
           filters: normalized.filters,

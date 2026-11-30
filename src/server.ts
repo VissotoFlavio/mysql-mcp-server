@@ -82,31 +82,27 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   registerDescribeTableTool(server, mysql);
   registerReadOnlyQueryTool(server, mysql);
   registerExplainQueryTool(server, mysql);
-  if (mysql.dmlEnabled) {
-    registerInsertRowsTool(server, mysql);
-    registerDmlPreviewTools(server, mysql);
-    registerUpdateRowsTool(server, mysql);
-    registerDeleteRowsTool(server, mysql);
-  }
-  if (mysql.createSchemaEnabled) registerCreateSchemaTool(server, mysql);
-  if (mysql.ddlEnabled) {
-    registerCreateTableTool(server, mysql);
-    registerCreateViewTool(server, mysql);
-    registerCreateIndexTool(server, mysql);
-    registerCreateUniqueIndexTool(server, mysql);
-    registerDropIndexTool(server, mysql);
-    if (mysql.dropViewMetadataComplete) registerDropViewTool(server, mysql);
-    if (mysql.dropTableEnabled && mysql.dropTableMetadataComplete) registerDropTableTool(server, mysql);
-    if (mysql.dropSchemaEnabled && mysql.dropSchemaAllowlist.length > 0) registerDropSchemaTool(server, mysql);
-    if (mysql.truncateTableEnabled && mysql.truncateTableMetadataComplete) registerTruncateTableTool(server, mysql);
-    registerAlterTableAddColumnTool(server, mysql);
-    registerAlterTableAddForeignKeyTool(server, mysql);
-    registerAlterTableDropForeignKeyTool(server, mysql);
-    if (mysql.dropColumnEnabled && mysql.dropColumnMetadataComplete) registerAlterTableDropColumnTool(server, mysql);
-    registerAlterTableModifyColumnTool(server, mysql);
-    registerAlterTableRenameColumnTool(server, mysql);
-    registerRenameTableTool(server, mysql);
-  }
+  registerInsertRowsTool(server, mysql);
+  registerDmlPreviewTools(server, mysql);
+  registerUpdateRowsTool(server, mysql);
+  registerDeleteRowsTool(server, mysql);
+  registerCreateSchemaTool(server, mysql);
+  registerCreateTableTool(server, mysql);
+  registerCreateViewTool(server, mysql);
+  registerCreateIndexTool(server, mysql);
+  registerCreateUniqueIndexTool(server, mysql);
+  registerDropIndexTool(server, mysql);
+  registerDropViewTool(server, mysql);
+  registerDropTableTool(server, mysql);
+  registerDropSchemaTool(server, mysql);
+  registerTruncateTableTool(server, mysql);
+  registerAlterTableAddColumnTool(server, mysql);
+  registerAlterTableAddForeignKeyTool(server, mysql);
+  registerAlterTableDropForeignKeyTool(server, mysql);
+  registerAlterTableDropColumnTool(server, mysql);
+  registerAlterTableModifyColumnTool(server, mysql);
+  registerAlterTableRenameColumnTool(server, mysql);
+  registerRenameTableTool(server, mysql);
 
   return Object.freeze({
     mysql,

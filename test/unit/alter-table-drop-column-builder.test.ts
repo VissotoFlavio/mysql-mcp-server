@@ -10,7 +10,6 @@ test('renders only canonical one-column DROP COLUMN SQL', () => {
     table: 'orders',
     column: 'obsolete_label',
     reason: 'Remove it.',
-    confirmation: 'DROP_COLUMN',
   });
   assert.equal(statement.sql, 'ALTER TABLE `app`.`orders` DROP COLUMN `obsolete_label`');
   assert.doesNotThrow(() => assertAlterTableDropColumnSql(statement.sql));

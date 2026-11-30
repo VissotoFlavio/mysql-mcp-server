@@ -14,9 +14,6 @@ interface JsonRpcResponse {
 const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
   process.env.MYSQL_DDL_INTEGRATION_TEST === 'true' &&
-  process.env.MYSQL_DDL_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_DROP_TABLE_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE === 'true' &&
   process.env.MYSQL_DDL_INTEGRATION_CONFIRM === 'isolated-database-schema' &&
   typeof process.env.MYSQL_DDL_DROP_TABLE_INTEGRATION_TABLE === 'string';
 const schema = process.env.MYSQL_INTEGRATION_SCHEMA ?? process.env.MYSQL_DATABASE;
@@ -75,17 +72,12 @@ test('runs the controlled drop_table contract against one isolated temporary tab
     assert.equal((created.result?.structuredContent as { operation: string }).operation, 'create_table');
     tableCreated = true;
 
-    const described = await request('tools/call', { name: 'describe_table', arguments: { schema, table } });
-    const metadataRevision = (described.result?.structuredContent as { metadataRevision: string }).metadataRevision;
-    assert.match(metadataRevision, /^[0-9a-f]{64}$/u);
-
     const dropped = await request('tools/call', {
       name: 'drop_table',
       arguments: {
         schema,
         table,
         reason: 'Remove the isolated drop_table integration target',
-        confirmation: `DROP_TABLE:${metadataRevision}`,
       },
     });
     assert.equal((dropped.result?.structuredContent as { operation: string }).operation, 'drop_table');

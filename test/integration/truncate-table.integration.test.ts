@@ -21,10 +21,6 @@ interface IdRow extends RowDataPacket {
 const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
   process.env.MYSQL_DDL_INTEGRATION_TEST === 'true' &&
-  process.env.MYSQL_DML_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_TRUNCATE_TABLE_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_TRUNCATE_TABLE_METADATA_COMPLETE === 'true' &&
   process.env.MYSQL_DDL_INTEGRATION_CONFIRM === 'isolated-database-schema' &&
   typeof process.env.MYSQL_DDL_TRUNCATE_TABLE_INTEGRATION_TABLE === 'string';
 const schema = process.env.MYSQL_INTEGRATION_SCHEMA ?? process.env.MYSQL_DATABASE;
@@ -95,15 +91,12 @@ test('runs the controlled truncate_table contract against one isolated temporary
     });
     assert.equal((inserted.result?.structuredContent as { operation: string }).operation, 'insert');
 
-    const described = await request('tools/call', { name: 'describe_table', arguments: { schema, table } });
-    const metadataRevision = (described.result?.structuredContent as { metadataRevision: string }).metadataRevision;
     const truncated = await request('tools/call', {
       name: 'truncate_table',
       arguments: {
         schema,
         table,
         reason: 'Clear the isolated truncate_table integration rows',
-        confirmation: `TRUNCATE_TABLE:${metadataRevision}`,
       },
     });
     assert.equal((truncated.result?.structuredContent as { operation: string }).operation, 'truncate_table');

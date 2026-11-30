@@ -10,7 +10,6 @@ import {
   createCreateUniqueIndexStatement,
   createAlterTableDropColumnStatement,
   createRenameTableStatement,
-  DdlDisabledError,
   type ConnectionLayer,
 } from '../../src/db/pool.js';
 import { DdlPolicyError, assertCreateTableSql, assertRenameTableSql } from '../../src/db/sql-policy.js';
@@ -250,7 +249,6 @@ test('executes only the capability-bound DROP COLUMN statement with the separate
     table: 'accounts',
     column: 'obsolete_label',
     reason: 'Remove the obsolete label.',
-    confirmation: 'DROP_COLUMN',
   });
   assert.deepEqual(await layer.ddl.executeAlterTableDropColumn(statement), { warningStatus: 0 });
   await assert.rejects(() => layer.ddl.executeCreateTable(statement as never), DdlPolicyError);
@@ -286,7 +284,7 @@ test('classifies a malformed post-submission RENAME TABLE result as indeterminat
   await layer.close();
 });
 
-test('rejects disabled, forged, and malformed DDL capabilities before the driver', async () => {
+test('executes without a legacy DDL opt-in and rejects forged or malformed DDL capabilities before the driver', async () => {
   let executeCalls = 0;
   const disabled = createConnectionLayer({
     environment: validEnvironment(),
@@ -306,8 +304,8 @@ test('rejects disabled, forged, and malformed DDL capabilities before the driver
     },
   });
 
-  await assert.rejects(() => disabled.ddl.executeCreateTable(createAccountsStatement()), DdlDisabledError);
-  assert.equal(executeCalls, 0);
+  await assert.doesNotReject(() => disabled.ddl.executeCreateTable(createAccountsStatement()));
+  assert.equal(executeCalls, 1);
   await disabled.close();
 
   const enabled = createConnectionLayer({
@@ -335,7 +333,7 @@ test('rejects disabled, forged, and malformed DDL capabilities before the driver
   ]) {
     await assert.rejects(() => enabled.ddl.executeCreateTable(statement as never), DdlPolicyError);
   }
-  assert.equal(executeCalls, 0);
+  assert.equal(executeCalls, 1);
   await enabled.close();
 });
 

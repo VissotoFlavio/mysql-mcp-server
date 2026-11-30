@@ -9,7 +9,7 @@ import {
   AlterTableModifyColumnMetadataError,
   AlterTableModifyColumnVerificationError,
 } from '../../src/db/metadata.js';
-import { ConnectionError, createConnectionLayer, DdlDisabledError, DdlDriverError, DdlResultError, QueryTimeoutError } from '../../src/db/pool.js';
+import { ConnectionError, createConnectionLayer, DdlDriverError, DdlResultError, QueryTimeoutError } from '../../src/db/pool.js';
 import { DdlPolicyError } from '../../src/db/sql-policy.js';
 
 import { validEnvironment } from './fixtures.js';
@@ -110,10 +110,10 @@ test('audits DROP FOREIGN KEY with only the named target and no SQL', () => {
   assert.doesNotMatch(lines.join('\\n'), /ALTER TABLE|DROP FOREIGN KEY/iu);
 });
 
-test('audits DROP COLUMN with one sanitized target and no SQL or confirmation text', () => {
+test('audits DROP COLUMN with one sanitized target and no SQL text', () => {
   const lines: string[] = [];
   const reason = 'Remove the obsolete label because it is no longer used.';
-  const request = { schema: 'app', table: 'orders', column: 'obsolete_label', reason, confirmation: 'DROP_COLUMN' };
+  const request = { schema: 'app', table: 'orders', column: 'obsolete_label', reason };
   const attempt = createDdlAuditAttempt(request, { writer: (line) => lines.push(line), operationId: () => 'drop-column-op', now: () => 1_000 });
   attempt.markSubmitted();
   const completed = attempt.emit();
@@ -181,36 +181,31 @@ test('audits CREATE SCHEMA with allowlisted options and a reason hash instead of
   assert.doesNotMatch(lines.join('\n'), /Create a tenant catalog|CREATE SCHEMA/);
 });
 
-test('audits DROP TABLE with a reason hash and no confirmation token', () => {
+test('audits DROP TABLE with a reason hash', () => {
   const lines: string[] = [];
   const reason = 'Remove the retired table with internal classification.';
-  const confirmation = `DROP_TABLE:${'a'.repeat(64)}`;
   const attempt = createDdlAuditAttempt(
-    { schema: 'app', table: 'orders', reason, confirmation },
+    { schema: 'app', table: 'orders', reason },
     { writer: (line) => lines.push(line), operationId: () => 'drop-table-op', now: () => 1_000, operation: 'drop_table' },
   );
   attempt.markSubmitted();
   const completed = attempt.emit();
   assert.equal(completed.operation, 'drop_table');
   assert.equal(completed.reason, '8f8d201875a9396b7cbc6ee753f26257696395b52ab647647b783045905bcc4c');
-  assert.doesNotMatch(lines.join('\n'), /Remove the retired table|DROP_TABLE:|DROP TABLE/iu);
+  assert.doesNotMatch(lines.join('\n'), /Remove the retired table|DROP TABLE/iu);
 });
 
 test('does not infer DROP SCHEMA from an ambiguous generic schema/reason request', () => {
   const attempt = createDdlAuditAttempt({ schema: 'app', reason: 'Remove the schema.' }, { writer: () => {} });
   assert.notEqual(attempt.emit().operation, 'drop_schema');
 
-  const explicit = createDdlAuditAttempt(
-    { schema: 'app', reason: 'Remove the schema.', confirmation: `DROP_SCHEMA:${'a'.repeat(64)}` },
-    { writer: () => {}, operation: 'drop_schema' },
-  );
+  const explicit = createDdlAuditAttempt({ schema: 'app', reason: 'Remove the schema.' }, { writer: () => {}, operation: 'drop_schema' });
   assert.equal(explicit.emit().operation, 'drop_schema');
 });
 
 test('classifies DDL failures without preserving driver messages', () => {
   const cases: readonly [unknown, boolean, string, string | undefined][] = [
     [new DdlPolicyError(), false, 'MYSQL_DDL_INVALID_ARGUMENT', undefined],
-    [new DdlDisabledError(), false, 'MYSQL_DDL_DISABLED', undefined],
     [new DdlDriverError('ER_TABLE_EXISTS_ERROR', true), true, 'MYSQL_DDL_TABLE_EXISTS', undefined],
     [new DdlDriverError('ER_NO_SUCH_TABLE', true), true, 'MYSQL_DDL_TABLE_INVALID', undefined],
     [new DdlDriverError('ER_DUP_KEYNAME', true), true, 'MYSQL_DDL_INDEX_EXISTS', undefined],

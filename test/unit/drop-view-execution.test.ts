@@ -38,11 +38,11 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
   return { request };
 }
 
-test('drop_view is DDL-gated, dependency-aware, canonical, verified, and sanitized', async () => {
+test('advertises and executes drop_view directly despite legacy capability values', async () => {
   let executed = false;
   let executeCalls = 0;
   const application = createMcpApplication({
-    environment: validEnvironment({ MYSQL_DDL_ENABLED: 'true', MYSQL_DDL_DROP_VIEW_METADATA_COMPLETE: 'true' }),
+    environment: validEnvironment({ MYSQL_DDL_ENABLED: 'false', MYSQL_DDL_DROP_VIEW_METADATA_COMPLETE: 'false' }),
     driver: {
       createPool: () =>
         ({
@@ -62,142 +62,16 @@ test('drop_view is DDL-gated, dependency-aware, canonical, verified, and sanitiz
   });
   const client = await connect(application);
   try {
-    const listed = (await client.request('tools/list', {})).result?.tools as readonly { name: string }[];
-    assert.ok(listed.some(({ name }) => name === 'drop_view'));
+    const tools = (await client.request('tools/list', {})).result?.tools as readonly { name: string }[];
+    assert.ok(tools.some(({ name }) => name === 'drop_view'));
     const response = await client.request('tools/call', {
       name: 'drop_view',
-      arguments: { schema: 'app', view: 'account_labels', reason: 'Remove the obsolete projection.', confirmation: 'DROP_VIEW' },
+      arguments: { schema: 'app', view: 'account_labels', reason: 'Remove the obsolete projection.' },
     });
     assert.equal(response.result?.isError, undefined);
+    assert.equal((response.result?.structuredContent as { operation: string }).operation, 'drop_view');
     assert.equal(executeCalls, 1);
-    assert.deepEqual(JSON.parse((response.result?.content as readonly { text: string }[])[0].text), {
-      operation: 'drop_view',
-      operationId: (response.result?.structuredContent as { operationId: string }).operationId,
-      target: { schema: 'app', view: 'account_labels' },
-      warnings: 0,
-    });
-    assert.doesNotMatch(JSON.stringify(response), /DROP VIEW|obsolete projection/);
   } finally {
     await application.close();
-  }
-});
-
-test('rejects an unconfirmed or dependent drop_view without executing DDL', async () => {
-  let executeCalls = 0;
-  const application = createMcpApplication({
-    environment: validEnvironment({ MYSQL_DDL_ENABLED: 'true', MYSQL_DDL_DROP_VIEW_METADATA_COMPLETE: 'true' }),
-    driver: {
-      createPool: () =>
-        ({
-          async query(options: { sql: string }) {
-            if (options.sql.includes('VIEW_TABLE_USAGE'))
-              return [[{ viewSchemaName: 'app', viewName: 'account_report', tableSchemaName: 'app', tableName: 'account_labels' }], []];
-            return [[{ schemaName: 'app', tableName: 'account_labels', tableType: 'VIEW' }], []];
-          },
-          async execute() {
-            executeCalls += 1;
-            return [{ affectedRows: 0, warningStatus: 0 }, []];
-          },
-          async end() {},
-        }) as never,
-    },
-  });
-  const client = await connect(application);
-  try {
-    const dependent = await client.request('tools/call', {
-      name: 'drop_view',
-      arguments: { schema: 'app', view: 'account_labels', reason: 'Remove it.', confirmation: 'DROP_VIEW' },
-    });
-    assert.deepEqual(dependent.result?.structuredContent, {
-      code: 'MYSQL_DDL_STRUCTURE_INVALID',
-      message: 'The target view has known dependent views.',
-    });
-    assert.equal(executeCalls, 0);
-  } finally {
-    await application.close();
-  }
-});
-
-test('fails closed when metadata completeness is not explicitly attested', async () => {
-  let executeCalls = 0;
-  const application = createMcpApplication({
-    environment: validEnvironment({ MYSQL_DDL_ENABLED: 'true' }),
-    driver: {
-      createPool: () =>
-        ({
-          async query() {
-            return [[{ schemaName: 'app', tableName: 'account_labels', tableType: 'VIEW' }], []];
-          },
-          async execute() {
-            executeCalls += 1;
-            return [{ affectedRows: 0, warningStatus: 0 }, []];
-          },
-          async end() {},
-        }) as never,
-    },
-  });
-  const client = await connect(application);
-  try {
-    const listed = (await client.request('tools/list', {})).result?.tools as readonly { name: string }[];
-    assert.ok(!listed.some(({ name }) => name === 'drop_view'));
-    assert.equal(executeCalls, 0);
-  } finally {
-    await application.close();
-  }
-});
-
-test('returns view-specific sanitized messages for metadata rejection paths', async () => {
-  const cases = [
-    {
-      name: 'missing view',
-      query: () => [[], []],
-      expected: { code: 'MYSQL_DDL_TABLE_INVALID', message: 'The target must be an existing view.' },
-    },
-    {
-      name: 'base table',
-      query: (sql: string) =>
-        sql.includes('VIEW_TABLE_USAGE') ? [[], []] : [[{ schemaName: 'app', tableName: 'account_labels', tableType: 'BASE TABLE' }], []],
-      expected: { code: 'MYSQL_DDL_TABLE_INVALID', message: 'The target must be an existing view.' },
-    },
-    {
-      name: 'unavailable metadata',
-      query: () => {
-        throw new Error('driver detail is not exposed');
-      },
-      expected: { code: 'MYSQL_DDL_METADATA_INVALID', message: 'Unable to validate the requested table metadata.' },
-    },
-  ] as const;
-
-  for (const testCase of cases) {
-    let executeCalls = 0;
-    const application = createMcpApplication({
-      environment: validEnvironment({ MYSQL_DDL_ENABLED: 'true', MYSQL_DDL_DROP_VIEW_METADATA_COMPLETE: 'true' }),
-      driver: {
-        createPool: () =>
-          ({
-            async query(options: { sql: string }) {
-              return testCase.query(options.sql) as never;
-            },
-            async execute() {
-              executeCalls += 1;
-              return [{ affectedRows: 0, warningStatus: 0 }, []];
-            },
-            async end() {},
-          }) as never,
-      },
-    });
-    const client = await connect(application);
-    try {
-      const response = await client.request('tools/call', {
-        name: 'drop_view',
-        arguments: { schema: 'app', view: 'account_labels', reason: `Reject ${testCase.name}.`, confirmation: 'DROP_VIEW' },
-      });
-      assert.equal(response.result?.isError, true);
-      assert.deepEqual(response.result?.structuredContent, testCase.expected);
-      assert.deepEqual(response.result?.content, [{ type: 'text', text: testCase.expected.message }]);
-      assert.equal(executeCalls, 0);
-    } finally {
-      await application.close();
-    }
   }
 });

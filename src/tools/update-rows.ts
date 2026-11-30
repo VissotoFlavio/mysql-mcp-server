@@ -3,10 +3,9 @@ import type { ResultSetHeader } from 'mysql2';
 
 import { toSafeDmlOutcome } from '../db/dml-audit.js';
 import { MAX_DML_FILTER_IN_VALUES, MAX_DML_FILTERS, MAX_DML_LIMIT, normalizeDmlFilters, type DmlFilter } from '../db/dml-builder.js';
-import { createDmlMetadataRevision, DmlMetadataError, validateDmlMetadata } from '../db/metadata.js';
+import { DmlMetadataError, validateDmlMetadata } from '../db/metadata.js';
 import { createAuditedDmlStatement, type ConnectionLayerBundle, type DmlStatement, wasDmlSubmitted } from '../db/pool.js';
 
-import { consumeDmlConfirmation, DmlConfirmationError } from './dml-confirmation.js';
 import {
   assertDmlPayloadSize,
   DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN,
@@ -32,7 +31,6 @@ type UpdateRowsInput = Readonly<{
   filters: readonly DmlFilter[];
   limit: number;
   reason: string;
-  confirmation: string;
 }>;
 
 export type NormalizedUpdateRowsInput = Readonly<{
@@ -40,7 +38,6 @@ export type NormalizedUpdateRowsInput = Readonly<{
   values: DmlRow;
   filters: readonly DmlFilter[];
   limit: number;
-  confirmation: string;
 }>;
 
 type UpdateRowsResult = Readonly<{
@@ -113,7 +110,7 @@ const updateRowsInputSchema: StandardSchemaWithJSON<UpdateRowsInput> = {
     version: 1,
     vendor: 'mysql-mcp-server',
     validate(value: unknown) {
-      if (!isRecord(value) || Object.keys(value).length !== 7) return { issues: [{ message: 'Invalid arguments for update_rows.' }] };
+      if (!isRecord(value) || Object.keys(value).length !== 6) return { issues: [{ message: 'Invalid arguments for update_rows.' }] };
       return { value: value as UpdateRowsInput };
     },
     jsonSchema: {
@@ -149,7 +146,7 @@ function updateRowsInputJsonSchema(): Record<string, unknown> {
     'x-maxParameters': MAX_DML_PARAMETERS,
     'x-maxPayloadBytes': MAX_DML_PAYLOAD_BYTES,
     additionalProperties: false,
-    required: ['schema', 'table', 'values', 'filters', 'limit', 'reason', 'confirmation'],
+    required: ['schema', 'table', 'values', 'filters', 'limit', 'reason'],
     properties: {
       schema: { type: 'string', minLength: 1, maxLength: MAX_DML_IDENTIFIER_LENGTH, pattern: DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN },
       table: { type: 'string', minLength: 1, maxLength: MAX_DML_IDENTIFIER_LENGTH, pattern: DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN },
@@ -168,7 +165,6 @@ function updateRowsInputJsonSchema(): Record<string, unknown> {
         maxLength: MAX_DML_REASON_LENGTH,
         pattern: `^(?=.*\\S)${DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN.slice(1)}`,
       },
-      confirmation: { type: 'string', minLength: 1, maxLength: 68, pattern: '^DML:[0-9a-f]{64}$' },
     },
   };
 }
@@ -205,8 +201,6 @@ function updateRowsOutputJsonSchema(): Record<string, unknown> {
             enum: [
               'MYSQL_DML_INVALID_ARGUMENT',
               'MYSQL_DML_INCOMPATIBLE_OBJECT',
-              'MYSQL_DML_DISABLED',
-              'MYSQL_DML_CONFIRMATION_INVALID',
               'MYSQL_DML_FAILED',
               'MYSQL_DML_OUTCOME_UNKNOWN',
               'MYSQL_CONSTRAINT_VIOLATION',
@@ -252,11 +246,9 @@ function invalidUpdateInput(): never {
   throw new DmlInputValidationError('invalid_value', 'input');
 }
 
-export function normalizeUpdateRowsInput(value: unknown, requireConfirmation = true): NormalizedUpdateRowsInput {
+export function normalizeUpdateRowsInput(value: unknown): NormalizedUpdateRowsInput {
   assertDmlPayloadSize(value, 'input');
-  const fields = requireConfirmation
-    ? ['schema', 'table', 'values', 'filters', 'limit', 'reason', 'confirmation']
-    : ['schema', 'table', 'values', 'filters', 'limit', 'reason'];
+  const fields = ['schema', 'table', 'values', 'filters', 'limit', 'reason'];
   if (!isRecord(value) || Object.keys(value).length !== fields.length || Object.keys(value).some((key) => !fields.includes(key)))
     invalidUpdateInput();
   const snapshot = structuredClone(value) as Record<string, unknown>;
@@ -265,22 +257,10 @@ export function normalizeUpdateRowsInput(value: unknown, requireConfirmation = t
   const filters = normalizeDmlFilters(snapshot.filters, undefined, Object.keys(values).length);
   const limit = snapshot.limit;
   if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_DML_LIMIT) invalidUpdateInput();
-  if (requireConfirmation && typeof snapshot.confirmation !== 'string') invalidUpdateInput();
-  return { target, values, filters, limit, confirmation: requireConfirmation ? (snapshot.confirmation as string) : '' };
-}
-
-export function updateRowsConfirmationRequest(input: NormalizedUpdateRowsInput): object {
-  return { operation: 'update', target: input.target, values: input.values, filters: input.filters, limit: input.limit };
+  return { target, values, filters, limit };
 }
 
 function errorResult(error: unknown) {
-  if (error instanceof DmlConfirmationError) {
-    const structuredContent = {
-      code: 'MYSQL_DML_CONFIRMATION_INVALID',
-      message: 'A current confirmation from the matching DML preview is required.',
-    };
-    return { content: [{ type: 'text' as const, text: structuredContent.message }], structuredContent, isError: true };
-  }
   const outcome = toSafeDmlOutcome(error, wasDmlSubmitted(error));
   const structuredContent =
     outcome.retryAdvice === undefined
@@ -295,7 +275,7 @@ export function registerUpdateRowsTool(server: McpServer, mysql: ConnectionLayer
     {
       title: 'Update selected rows in a MySQL table',
       description:
-        'Updates bounded selected rows in one validated MySQL base table using one prepared statement. The operation is audited and requires DML opt-in.',
+        'Updates bounded selected rows in one validated MySQL base table using one prepared statement. The operation is audited and executes directly with the supplied structured input.',
       inputSchema: updateRowsInputSchema,
       outputSchema: updateRowsOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -309,7 +289,6 @@ export function registerUpdateRowsTool(server: McpServer, mysql: ConnectionLayer
         if (Object.keys(normalized.values).some((column) => metadata.primaryKey.includes(column))) {
           throw new DmlMetadataError('Primary-key columns cannot be updated.');
         }
-        consumeDmlConfirmation(mysql, normalized.confirmation, updateRowsConfirmationRequest(normalized), createDmlMetadataRevision(metadata));
         const statementInput = {
           target: normalized.target,
           values: normalized.values,

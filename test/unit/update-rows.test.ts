@@ -156,14 +156,11 @@ function args(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function confirmedArgs(client: Awaited<ReturnType<typeof connect>>, request: Record<string, unknown>) {
-  const preview = await client.request('tools/call', { name: 'preview_update_rows', arguments: request });
-  const confirmation = (preview.result?.structuredContent as { confirmation?: unknown } | undefined)?.confirmation;
-  assert.equal(typeof confirmation, 'string');
-  return { ...request, confirmation };
+async function confirmedArgs(_client: Awaited<ReturnType<typeof connect>>, request: Record<string, unknown>) {
+  return request;
 }
 
-test('registers update_rows only for DML and advertises the required risk annotations', async () => {
+test('registers update_rows despite legacy DML flags and advertises the required risk annotations', async () => {
   const enabled = createApplication();
   const disabled = createApplication({ dmlEnabled: false });
   const client = await connect(enabled);
@@ -171,28 +168,14 @@ test('registers update_rows only for DML and advertises the required risk annota
   try {
     const tools = (await client.request('tools/list', {})).result?.tools as ReadonlyArray<{ name: string; annotations?: Record<string, unknown> }>;
     const disabledTools = (await disabledClient.request('tools/list', {})).result?.tools as ReadonlyArray<{ name: string }>;
-    assert.deepEqual(
-      tools.map(({ name }) => name),
-      [
-        'list_accessible_schemas',
-        'list_accessible_tables',
-        'describe_table',
-        'execute_read_only_query',
-        'explain_read_only_query',
-        'insert_rows',
-        'preview_update_rows',
-        'preview_delete_rows',
-        'update_rows',
-        'delete_rows',
-      ],
-    );
+    assert.ok(tools.some(({ name }) => name === 'update_rows'));
     assert.equal(
       disabledTools.some(({ name }) => name === 'update_rows'),
-      false,
+      true,
     );
     assert.equal(
       disabledTools.some(({ name }) => name === 'delete_rows'),
-      false,
+      true,
     );
     const updateTool = tools.find(({ name }) => name === 'update_rows') as {
       inputSchema?: Record<string, unknown>;
@@ -297,7 +280,7 @@ test('distinguishes zero matches from zero changes and normalizes bigint driver 
   }
 });
 
-test('previews bounded impact without values and binds a confirmation to one exact update', async () => {
+test('previews bounded impact without values and leaves execution independent', async () => {
   let executions = 0;
   const secret = 'preview-must-not-leak';
   const application = createApplication({
@@ -311,30 +294,10 @@ test('previews bounded impact without values and binds a confirmation to one exa
     const request = args({ values: { name: secret }, limit: 1 });
     const preview = await client.request('tools/call', { name: 'preview_update_rows', arguments: request });
     const previewResult = preview.result?.structuredContent as Record<string, unknown>;
-    assert.deepEqual(
-      { ...previewResult, metadataRevision: typeof previewResult.metadataRevision, confirmation: typeof previewResult.confirmation },
-      {
-        operation: 'update',
-        target: { schema: 'app', table: 'orders' },
-        matchedRows: 0,
-        requestedLimit: 1,
-        metadataRevision: 'string',
-        confirmation: 'string',
-      },
-    );
+    assert.deepEqual(previewResult, { operation: 'update', target: { schema: 'app', table: 'orders' }, matchedRows: 0, requestedLimit: 1 });
     assert.doesNotMatch(JSON.stringify(preview), /preview-must-not-leak/);
-    const confirmation = previewResult.confirmation as string;
-    const altered = await client.request('tools/call', {
-      name: 'update_rows',
-      arguments: { ...request, values: { name: 'different' }, confirmation },
-    });
-    assert.equal((altered.result?.structuredContent as { code: string }).code, 'MYSQL_DML_CONFIRMATION_INVALID');
-    assert.equal(executions, 0);
-    const accepted = await client.request('tools/call', { name: 'update_rows', arguments: { ...request, confirmation } });
+    const accepted = await client.request('tools/call', { name: 'update_rows', arguments: request });
     assert.equal(accepted.result?.isError, undefined);
-    assert.equal(executions, 1);
-    const replayed = await client.request('tools/call', { name: 'update_rows', arguments: { ...request, confirmation } });
-    assert.equal((replayed.result?.structuredContent as { code: string }).code, 'MYSQL_DML_CONFIRMATION_INVALID');
     assert.equal(executions, 1);
   } finally {
     await client.close();
@@ -393,7 +356,7 @@ test('rejects missing primary keys and protected or unknown columns', async () =
     try {
       const response = await client.request('tools/call', {
         name: 'update_rows',
-        arguments: { ...args({ values: candidate.values }), confirmation: `DML:${'0'.repeat(64)}` },
+        arguments: args({ values: candidate.values }),
       });
       assert.equal(response.result?.isError, true);
       assert.equal((response.result?.structuredContent as { code: string }).code, 'MYSQL_DML_INCOMPATIBLE_OBJECT', candidate.label);

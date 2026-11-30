@@ -11,6 +11,6 @@ judgment. Its `name` and `description` must make activation precise, and its
 body must link to canonical documentation rather than duplicate it.
 
 Skills never grant authority to query or mutate a database, change a schema,
-bypass opt-ins or confirmations, publish a release or change infrastructure.
+override database safety boundaries, publish a release or change infrastructure.
 Keep credentials, local settings and MCP registration outside versioned
 guidance.

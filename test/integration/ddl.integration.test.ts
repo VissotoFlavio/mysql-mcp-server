@@ -11,13 +11,6 @@ import { createMcpApplication } from '../../src/server.js';
 const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
   process.env.MYSQL_DDL_INTEGRATION_TEST === 'true' &&
-  process.env.MYSQL_DDL_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_DROP_COLUMN_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_DROP_COLUMN_METADATA_COMPLETE === 'true' &&
-  process.env.MYSQL_DDL_DROP_TABLE_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE === 'true' &&
-  process.env.MYSQL_DDL_DROP_VIEW_METADATA_COMPLETE === 'true' &&
-  process.env.MYSQL_DML_ENABLED === 'true' &&
   process.env.MYSQL_DDL_INTEGRATION_CONFIRM === 'isolated-database-schema';
 const schema = process.env.MYSQL_INTEGRATION_SCHEMA ?? process.env.MYSQL_DATABASE;
 const table = process.env.MYSQL_DDL_INTEGRATION_TABLE;
@@ -149,7 +142,7 @@ test('runs the opt-in CREATE TABLE contract against an explicitly isolated schem
 
     const dropViewResponse = await request('tools/call', {
       name: 'drop_view',
-      arguments: { schema, view, reason: 'Remove the isolated projection-only test view', confirmation: 'DROP_VIEW' },
+      arguments: { schema, view, reason: 'Remove the isolated projection-only test view' },
     });
     const dropViewResult = dropViewResponse.result?.structuredContent as {
       operation: string;
@@ -382,7 +375,6 @@ test('runs the opt-in CREATE TABLE contract against an explicitly isolated schem
         table,
         column: 'renamed_note',
         reason: 'Remove the isolated disposable column after verification',
-        confirmation: 'DROP_COLUMN',
       },
     });
     const dropColumnResult = dropColumnResponse.result?.structuredContent as {
@@ -397,15 +389,12 @@ test('runs the opt-in CREATE TABLE contract against an explicitly isolated schem
     };
     assert.ok(!afterDropColumn.columns.some((column) => column.columnName === 'renamed_note'));
 
-    const dropTableDescriptionResponse = await request('tools/call', { name: 'describe_table', arguments: { schema, table } });
-    const dropTableDescription = dropTableDescriptionResponse.result?.structuredContent as { metadataRevision: string };
     const dropTableResponse = await request('tools/call', {
       name: 'drop_table',
       arguments: {
         schema,
         table,
         reason: 'Remove the isolated disposable table after verification',
-        confirmation: `DROP_TABLE:${dropTableDescription.metadataRevision}`,
       },
     });
     const dropTableResult = dropTableResponse.result?.structuredContent as {

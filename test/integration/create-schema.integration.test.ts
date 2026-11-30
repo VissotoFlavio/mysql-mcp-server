@@ -11,8 +11,6 @@ import { createMcpApplication } from '../../src/server.js';
 const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
   process.env.MYSQL_DDL_CREATE_SCHEMA_INTEGRATION_TEST === 'true' &&
-  process.env.MYSQL_DDL_ENABLED === 'true' &&
-  process.env.MYSQL_DDL_CREATE_SCHEMA_ENABLED === 'true' &&
   process.env.MYSQL_DDL_CREATE_SCHEMA_INTEGRATION_CONFIRM === 'isolated-schema-create-drop';
 const contextSchema = process.env.MYSQL_INTEGRATION_SCHEMA ?? process.env.MYSQL_DATABASE;
 const requestedName = process.env.MYSQL_DDL_INTEGRATION_TABLE;
@@ -34,7 +32,7 @@ test('keeps the derived create_schema integration target within MySQL identifier
   assert.equal(isValidCreateSchemaIntegrationTarget(`mcp_ddl_test_${'a'.repeat(45)}_schema`), false);
 });
 
-test('runs the opt-in CREATE SCHEMA contract only for one isolated mcp_ddl_test_ target', { skip: !enabled }, async () => {
+test('runs the CREATE SCHEMA contract only for one isolated mcp_ddl_test_ target', { skip: !enabled }, async () => {
   assert.equal(isValidCreateSchemaIntegrationTarget(targetSchema), true);
   assert.match(contextSchema ?? '', /^[A-Za-z0-9_]{1,64}$/);
   if (targetSchema === undefined || contextSchema === undefined) throw new Error('Required integration names are unavailable.');
