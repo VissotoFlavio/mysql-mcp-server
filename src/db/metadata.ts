@@ -90,6 +90,59 @@ const DESCRIBE_TABLE_SQL = `
   LIMIT ?
 `;
 
+const INSPECT_TABLE_RELATIONS_TABLE_SQL = `
+  SELECT TABLE_SCHEMA AS schemaName, TABLE_NAME AS tableName, TABLE_TYPE AS tableType
+  FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+  LIMIT 2
+`;
+
+const INSPECT_TABLE_SECONDARY_INDEXES_SQL = `
+  SELECT
+    INDEX_NAME AS indexName,
+    NON_UNIQUE AS nonUnique,
+    SEQ_IN_INDEX AS sequenceInIndex,
+    COLUMN_NAME AS columnName,
+    SUB_PART AS subPart,
+    COLLATION AS collation,
+    INDEX_TYPE AS indexType,
+    IS_VISIBLE AS isVisible
+  FROM information_schema.STATISTICS
+  WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME <> 'PRIMARY'
+  ORDER BY INDEX_NAME ASC, SEQ_IN_INDEX ASC
+  LIMIT ?
+`;
+
+const INSPECT_TABLE_FOREIGN_KEYS_SQL = `
+  SELECT
+    keyColumns.CONSTRAINT_NAME AS constraintName,
+    keyColumns.TABLE_SCHEMA AS sourceSchemaName,
+    keyColumns.TABLE_NAME AS sourceTableName,
+    keyColumns.COLUMN_NAME AS sourceColumnName,
+    keyColumns.REFERENCED_TABLE_SCHEMA AS targetSchemaName,
+    keyColumns.REFERENCED_TABLE_NAME AS targetTableName,
+    keyColumns.REFERENCED_COLUMN_NAME AS targetColumnName,
+    keyColumns.ORDINAL_POSITION AS ordinalPosition,
+    referentialConstraints.UPDATE_RULE AS updateRule,
+    referentialConstraints.DELETE_RULE AS deleteRule
+  FROM information_schema.KEY_COLUMN_USAGE AS keyColumns
+  INNER JOIN information_schema.TABLE_CONSTRAINTS AS tableConstraints
+    ON tableConstraints.CONSTRAINT_SCHEMA = keyColumns.CONSTRAINT_SCHEMA
+    AND tableConstraints.TABLE_NAME = keyColumns.TABLE_NAME
+    AND tableConstraints.CONSTRAINT_NAME = keyColumns.CONSTRAINT_NAME
+  INNER JOIN information_schema.REFERENTIAL_CONSTRAINTS AS referentialConstraints
+    ON referentialConstraints.CONSTRAINT_SCHEMA = keyColumns.CONSTRAINT_SCHEMA
+    AND referentialConstraints.TABLE_NAME = keyColumns.TABLE_NAME
+    AND referentialConstraints.CONSTRAINT_NAME = keyColumns.CONSTRAINT_NAME
+  WHERE tableConstraints.CONSTRAINT_TYPE = 'FOREIGN KEY'
+    AND (
+      (keyColumns.TABLE_SCHEMA = ? AND keyColumns.TABLE_NAME = ?)
+      OR (keyColumns.REFERENCED_TABLE_SCHEMA = ? AND keyColumns.REFERENCED_TABLE_NAME = ?)
+    )
+  ORDER BY keyColumns.TABLE_SCHEMA ASC, keyColumns.TABLE_NAME ASC, keyColumns.CONSTRAINT_NAME ASC, keyColumns.ORDINAL_POSITION ASC
+  LIMIT ?
+`;
+
 const VALIDATE_DML_METADATA_SQL = `
   SELECT
     tables.TABLE_SCHEMA AS schemaName,
@@ -476,6 +529,30 @@ interface TableDescriptionRow extends TableRow {
   readonly extra?: unknown;
 }
 
+interface SecondaryIndexInspectionRow extends RowDataPacket {
+  readonly indexName: string;
+  readonly nonUnique: number;
+  readonly sequenceInIndex: number;
+  readonly columnName: string | null;
+  readonly subPart: number | null;
+  readonly collation: 'A' | 'D' | null;
+  readonly indexType: string;
+  readonly isVisible: 'YES' | 'NO';
+}
+
+interface ForeignKeyInspectionRow extends RowDataPacket {
+  readonly constraintName: string;
+  readonly sourceSchemaName: string;
+  readonly sourceTableName: string;
+  readonly sourceColumnName: string;
+  readonly targetSchemaName: string;
+  readonly targetTableName: string;
+  readonly targetColumnName: string;
+  readonly ordinalPosition: number;
+  readonly updateRule: string;
+  readonly deleteRule: string;
+}
+
 interface DmlMetadataRow extends TableDescriptionRow {
   readonly ordinalPosition: number;
   readonly extra: string;
@@ -714,6 +791,37 @@ export interface DescriptionColumnMetadata extends ColumnMetadata {
 export interface TableDescription {
   readonly table: TableMetadata;
   readonly columns: readonly DescriptionColumnMetadata[];
+}
+
+export interface SecondaryIndexColumnMetadata {
+  readonly columnName: string | null;
+  readonly isExpression: boolean;
+  readonly prefixLength: number | null;
+  readonly sortDirection: 'ASC' | 'DESC' | null;
+}
+
+export interface SecondaryIndexMetadata {
+  readonly name: string;
+  readonly unique: boolean;
+  readonly type: 'BTREE' | 'FULLTEXT' | 'HASH' | 'SPATIAL';
+  readonly visible: boolean;
+  readonly columns: readonly SecondaryIndexColumnMetadata[];
+}
+
+export interface ForeignKeyRelationshipMetadata {
+  readonly name: string;
+  readonly direction: 'inbound' | 'outbound';
+  readonly source: Readonly<{ schemaName: string; tableName: string }>;
+  readonly target: Readonly<{ schemaName: string; tableName: string }>;
+  readonly columns: readonly Readonly<{ sourceColumnName: string; targetColumnName: string }>[];
+  readonly onDelete: 'CASCADE' | 'NO ACTION' | 'RESTRICT' | 'SET NULL';
+  readonly onUpdate: 'CASCADE' | 'NO ACTION' | 'RESTRICT' | 'SET NULL';
+}
+
+export interface TableRelations {
+  readonly table: TableMetadata;
+  readonly secondaryIndexes: readonly SecondaryIndexMetadata[];
+  readonly foreignKeys: readonly ForeignKeyRelationshipMetadata[];
 }
 
 export interface DmlColumnMetadata extends ColumnMetadata {
@@ -1167,6 +1275,236 @@ export async function describeAccessibleTable(mysql: ConnectionLayer, schema: st
   tableMetadataCompleteness.set(result, rows.length <= MAX_METADATA_RESULTS && hasValidIdentity && hasValidColumnMetadata);
   if (hasValidIdentity) tableMetadataIdentities.set(result, String(firstRow.createTime));
   return result;
+}
+
+const RELATIONSHIP_INDEX_TYPES = new Set(['BTREE', 'FULLTEXT', 'HASH', 'SPATIAL']);
+const RELATIONSHIP_ACTIONS = new Set(['CASCADE', 'NO ACTION', 'RESTRICT', 'SET NULL']);
+
+function isSafeMetadataIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 64 && !/[\p{Cc}\p{Cf}]/u.test(value);
+}
+
+function relationMetadataError(): Error {
+  return new Error('The relational metadata result was invalid.');
+}
+
+function normalizeSecondaryIndexes(rows: readonly SecondaryIndexInspectionRow[]): readonly SecondaryIndexMetadata[] {
+  type IndexEntry = {
+    readonly name: string;
+    readonly unique: boolean;
+    readonly type: SecondaryIndexMetadata['type'];
+    readonly visible: boolean;
+    readonly columns: Array<
+      Readonly<{
+        ordinal: number;
+        columnName: string | null;
+        isExpression: boolean;
+        prefixLength: number | null;
+        sortDirection: 'ASC' | 'DESC' | null;
+      }>
+    >;
+  };
+  const indexes = new Map<string, IndexEntry>();
+
+  for (const row of rows) {
+    if (
+      typeof row !== 'object' ||
+      row === null ||
+      !isSafeMetadataIdentifier(row.indexName) ||
+      row.indexName === 'PRIMARY' ||
+      (row.nonUnique !== 0 && row.nonUnique !== 1) ||
+      !Number.isSafeInteger(row.sequenceInIndex) ||
+      row.sequenceInIndex < 1 ||
+      (row.columnName !== null && !isSafeMetadataIdentifier(row.columnName)) ||
+      (row.subPart !== null && (!Number.isSafeInteger(row.subPart) || row.subPart < 1 || row.subPart > 3_072)) ||
+      ![null, 'A', 'D'].includes(row.collation) ||
+      !RELATIONSHIP_INDEX_TYPES.has(row.indexType) ||
+      !['YES', 'NO'].includes(row.isVisible)
+    )
+      throw relationMetadataError();
+
+    const indexType = row.indexType as SecondaryIndexMetadata['type'];
+    const entry = indexes.get(row.indexName);
+    if (entry === undefined) {
+      indexes.set(row.indexName, {
+        name: row.indexName,
+        unique: row.nonUnique === 0,
+        type: indexType,
+        visible: row.isVisible === 'YES',
+        columns: [
+          {
+            ordinal: row.sequenceInIndex,
+            columnName: row.columnName,
+            isExpression: row.columnName === null,
+            prefixLength: row.subPart,
+            sortDirection: row.collation === 'A' ? 'ASC' : row.collation === 'D' ? 'DESC' : null,
+          },
+        ],
+      });
+      continue;
+    }
+    if (entry.unique !== (row.nonUnique === 0) || entry.type !== indexType || entry.visible !== (row.isVisible === 'YES'))
+      throw relationMetadataError();
+    entry.columns.push({
+      ordinal: row.sequenceInIndex,
+      columnName: row.columnName,
+      isExpression: row.columnName === null,
+      prefixLength: row.subPart,
+      sortDirection: row.collation === 'A' ? 'ASC' : row.collation === 'D' ? 'DESC' : null,
+    });
+  }
+
+  return Object.freeze(
+    [...indexes.values()].map((index) => {
+      const columns = [...index.columns].sort((left, right) => left.ordinal - right.ordinal);
+      if (columns.some((column, position) => column.ordinal !== position + 1)) throw relationMetadataError();
+      return Object.freeze({
+        name: index.name,
+        unique: index.unique,
+        type: index.type,
+        visible: index.visible,
+        columns: Object.freeze(
+          columns.map(({ columnName, isExpression, prefixLength, sortDirection }) =>
+            Object.freeze({ columnName, isExpression, prefixLength, sortDirection }),
+          ),
+        ),
+      });
+    }),
+  );
+}
+
+function normalizeForeignKeys(rows: readonly ForeignKeyInspectionRow[], schema: string, table: string): readonly ForeignKeyRelationshipMetadata[] {
+  type ForeignKeyEntry = {
+    readonly name: string;
+    readonly direction: ForeignKeyRelationshipMetadata['direction'];
+    readonly source: Readonly<{ schemaName: string; tableName: string }>;
+    readonly target: Readonly<{ schemaName: string; tableName: string }>;
+    readonly onDelete: ForeignKeyRelationshipMetadata['onDelete'];
+    readonly onUpdate: ForeignKeyRelationshipMetadata['onUpdate'];
+    readonly columns: Array<Readonly<{ ordinal: number; sourceColumnName: string; targetColumnName: string }>>;
+  };
+  const foreignKeys = new Map<string, ForeignKeyEntry>();
+
+  for (const row of rows) {
+    if (
+      typeof row !== 'object' ||
+      row === null ||
+      !isSafeMetadataIdentifier(row.constraintName) ||
+      !isSafeMetadataIdentifier(row.sourceSchemaName) ||
+      !isSafeMetadataIdentifier(row.sourceTableName) ||
+      !isSafeMetadataIdentifier(row.sourceColumnName) ||
+      !isSafeMetadataIdentifier(row.targetSchemaName) ||
+      !isSafeMetadataIdentifier(row.targetTableName) ||
+      !isSafeMetadataIdentifier(row.targetColumnName) ||
+      !Number.isSafeInteger(row.ordinalPosition) ||
+      row.ordinalPosition < 1 ||
+      !RELATIONSHIP_ACTIONS.has(row.deleteRule) ||
+      !RELATIONSHIP_ACTIONS.has(row.updateRule)
+    )
+      throw relationMetadataError();
+
+    const outbound = row.sourceSchemaName === schema && row.sourceTableName === table;
+    const inbound = row.targetSchemaName === schema && row.targetTableName === table;
+    if (!outbound && !inbound) throw relationMetadataError();
+    const direction: ForeignKeyRelationshipMetadata['direction'] = outbound ? 'outbound' : 'inbound';
+    const onDelete = row.deleteRule as ForeignKeyRelationshipMetadata['onDelete'];
+    const onUpdate = row.updateRule as ForeignKeyRelationshipMetadata['onUpdate'];
+    const key = `${row.sourceSchemaName}\u0000${row.sourceTableName}\u0000${row.constraintName}`;
+    const source = Object.freeze({ schemaName: row.sourceSchemaName, tableName: row.sourceTableName });
+    const target = Object.freeze({ schemaName: row.targetSchemaName, tableName: row.targetTableName });
+    const entry = foreignKeys.get(key);
+    if (entry === undefined) {
+      foreignKeys.set(key, {
+        name: row.constraintName,
+        direction,
+        source,
+        target,
+        onDelete,
+        onUpdate,
+        columns: [{ ordinal: row.ordinalPosition, sourceColumnName: row.sourceColumnName, targetColumnName: row.targetColumnName }],
+      });
+      continue;
+    }
+    if (
+      entry.direction !== direction ||
+      entry.source.schemaName !== source.schemaName ||
+      entry.source.tableName !== source.tableName ||
+      entry.target.schemaName !== target.schemaName ||
+      entry.target.tableName !== target.tableName ||
+      entry.onDelete !== onDelete ||
+      entry.onUpdate !== onUpdate
+    )
+      throw relationMetadataError();
+    entry.columns.push({ ordinal: row.ordinalPosition, sourceColumnName: row.sourceColumnName, targetColumnName: row.targetColumnName });
+  }
+
+  return Object.freeze(
+    [...foreignKeys.values()].map((foreignKey) => {
+      const columns = [...foreignKey.columns].sort((left, right) => left.ordinal - right.ordinal);
+      if (columns.some((column, position) => column.ordinal !== position + 1)) throw relationMetadataError();
+      return Object.freeze({
+        name: foreignKey.name,
+        direction: foreignKey.direction,
+        source: foreignKey.source,
+        target: foreignKey.target,
+        columns: Object.freeze(columns.map(({ sourceColumnName, targetColumnName }) => Object.freeze({ sourceColumnName, targetColumnName }))),
+        onDelete: foreignKey.onDelete,
+        onUpdate: foreignKey.onUpdate,
+      });
+    }),
+  );
+}
+
+/** Reads bounded secondary-index and foreign-key metadata for one accessible table or view. */
+export async function inspectAccessibleTableRelations(mysql: ConnectionLayer, schema: string, table: string): Promise<TableRelations | undefined> {
+  let tables: TableRow[];
+  try {
+    [tables] = await mysql.query<TableRow[]>(queryOptions(mysql, INSPECT_TABLE_RELATIONS_TABLE_SQL), [schema, table]);
+  } catch {
+    throw relationMetadataError();
+  }
+  if (!Array.isArray(tables)) throw relationMetadataError();
+  if (tables.length === 0) return undefined;
+  const target = tables[0];
+  if (
+    tables.length !== 1 ||
+    typeof target !== 'object' ||
+    target === null ||
+    target.schemaName !== schema ||
+    target.tableName !== table ||
+    !['BASE TABLE', 'VIEW', 'SYSTEM VIEW'].includes(target.tableType)
+  )
+    throw relationMetadataError();
+
+  let indexRows: SecondaryIndexInspectionRow[];
+  let foreignKeyRows: ForeignKeyInspectionRow[];
+  try {
+    [[indexRows], [foreignKeyRows]] = await Promise.all([
+      mysql.query<SecondaryIndexInspectionRow[]>(queryOptions(mysql, INSPECT_TABLE_SECONDARY_INDEXES_SQL), [schema, table, MAX_METADATA_RESULTS + 1]),
+      mysql.query<ForeignKeyInspectionRow[]>(queryOptions(mysql, INSPECT_TABLE_FOREIGN_KEYS_SQL), [
+        schema,
+        table,
+        schema,
+        table,
+        MAX_METADATA_RESULTS + 1,
+      ]),
+    ]);
+  } catch {
+    throw relationMetadataError();
+  }
+  if (
+    !Array.isArray(indexRows) ||
+    !Array.isArray(foreignKeyRows) ||
+    indexRows.length > MAX_METADATA_RESULTS ||
+    foreignKeyRows.length > MAX_METADATA_RESULTS
+  )
+    throw relationMetadataError();
+
+  return Object.freeze({
+    table: Object.freeze({ schemaName: target.schemaName, tableName: target.tableName, tableType: target.tableType }),
+    secondaryIndexes: normalizeSecondaryIndexes(indexRows),
+    foreignKeys: normalizeForeignKeys(foreignKeyRows, schema, table),
+  });
 }
 
 /** @internal Reads structural metadata for one DML operation; callers must invoke this for every operation. */
