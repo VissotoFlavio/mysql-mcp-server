@@ -25,6 +25,20 @@ Node's `--env-file` turns `KEY=` into a present empty string. This server distin
 
 The flags only control which bounded tools are registered. They do not grant MySQL permissions. Use a dedicated account with the smallest effective grants for the target objects and keep write capabilities disabled for first use.
 
+## Enabling controlled table removal
+
+`drop_table` is unavailable unless all three of the following variables are exactly `true` in the process that launches the MCP server:
+
+```text
+MYSQL_DDL_ENABLED=true
+MYSQL_DDL_DROP_TABLE_ENABLED=true
+MYSQL_DDL_DROP_TABLE_METADATA_COMPLETE=true
+```
+
+The metadata-completeness attestation is appropriate only when the account can inspect all relevant dependent views, foreign keys, and triggers. It does not grant MySQL `DROP` permission or bypass the target-bound confirmation and metadata revision required by the tool.
+
+After changing a launch environment, restart or reconnect the MCP client and inspect its tool inventory. If `drop_table` is absent, check these three values in the launching process without printing credentials or connection settings. A malformed supplied value is rejected at startup with a field-specific safe diagnostic, such as `MYSQL_DDL_DROP_TABLE_ENABLED must be true or false.`
+
 ## Connection and TLS settings
 
 `MYSQL_PORT` defaults to 3306. Pool, queue, connect timeout, query timeout, and idle timeout settings have conservative bounded defaults documented in the README table. `MYSQL_TLS=true` enables TLS; peer verification cannot be disabled, and certificate paths are accepted only when TLS is enabled. TLS material is read from external files and is never returned in errors.
