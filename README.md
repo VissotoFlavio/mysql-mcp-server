@@ -21,6 +21,8 @@ For example:
 
 Preview tools remain read-only helpers, but do not issue execution tokens and are not required before update or delete.
 
+Read-only discovery is bounded: schema and table listings use short-lived opaque cursors, `describe_table` returns structural column planning fields without default values, and `inspect_table_relations` returns secondary indexes plus inbound and outbound foreign-key relationships. It never returns index expressions, object definitions, or table rows.
+
 ## Setup
 
 Copy `.env.example` to a local untracked file and provide `MYSQL_HOST`, `MYSQL_DATABASE`, `MYSQL_USER`, and `MYSQL_PASSWORD`. Optional settings cover pool limits, timeouts, and TLS only. Do not commit credentials, connection strings, or real database identifiers.

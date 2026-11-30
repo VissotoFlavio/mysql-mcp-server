@@ -449,6 +449,248 @@ test('caps described column metadata when a driver returns more rows than the SQ
   }
 });
 
+test('inspects bounded secondary indexes and inbound or outbound foreign-key relationships', async () => {
+  const calls: Array<Readonly<{ sql: string; values: unknown }>> = [];
+  const application = createApplication(async (options, values) => {
+    const sql = (options as { sql: string }).sql;
+    calls.push({ sql, values });
+    if (sql.includes('FROM information_schema.TABLES')) {
+      return [[{ schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' }]];
+    }
+    if (sql.includes('FROM information_schema.STATISTICS')) {
+      return [
+        [
+          {
+            indexName: 'idx_orders_created',
+            nonUnique: 1,
+            sequenceInIndex: 1,
+            columnName: 'created_at',
+            subPart: null,
+            collation: 'A',
+            indexType: 'BTREE',
+            isVisible: 'YES',
+          },
+          {
+            indexName: 'idx_orders_account_region',
+            nonUnique: 0,
+            sequenceInIndex: 1,
+            columnName: 'account_id',
+            subPart: null,
+            collation: 'A',
+            indexType: 'BTREE',
+            isVisible: 'YES',
+          },
+          {
+            indexName: 'idx_orders_account_region',
+            nonUnique: 0,
+            sequenceInIndex: 2,
+            columnName: 'region',
+            subPart: 8,
+            collation: 'D',
+            indexType: 'BTREE',
+            isVisible: 'YES',
+          },
+        ],
+      ];
+    }
+    if (sql.includes('FROM information_schema.KEY_COLUMN_USAGE')) {
+      return [
+        [
+          {
+            constraintName: 'fk_orders_account',
+            sourceSchemaName: 'app',
+            sourceTableName: 'orders',
+            sourceColumnName: 'account_id',
+            targetSchemaName: 'app',
+            targetTableName: 'accounts',
+            targetColumnName: 'id',
+            ordinalPosition: 1,
+            updateRule: 'NO ACTION',
+            deleteRule: 'CASCADE',
+          },
+          {
+            constraintName: 'fk_order_items_order',
+            sourceSchemaName: 'app',
+            sourceTableName: 'order_items',
+            sourceColumnName: 'order_id',
+            targetSchemaName: 'app',
+            targetTableName: 'orders',
+            targetColumnName: 'id',
+            ordinalPosition: 1,
+            updateRule: 'RESTRICT',
+            deleteRule: 'RESTRICT',
+          },
+        ],
+      ];
+    }
+    throw new Error('unexpected metadata query');
+  });
+  const client = await connect(application);
+
+  try {
+    const response = await client.request('tools/call', {
+      name: 'inspect_table_relations',
+      arguments: { schema: 'app', table: 'orders' },
+    });
+    assert.equal(response.result?.isError, undefined);
+    assert.deepEqual(JSON.parse(toolText(response)), {
+      table: { schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' },
+      secondaryIndexes: [
+        {
+          name: 'idx_orders_created',
+          unique: false,
+          type: 'BTREE',
+          visible: true,
+          columns: [{ columnName: 'created_at', isExpression: false, prefixLength: null, sortDirection: 'ASC' }],
+        },
+        {
+          name: 'idx_orders_account_region',
+          unique: true,
+          type: 'BTREE',
+          visible: true,
+          columns: [
+            { columnName: 'account_id', isExpression: false, prefixLength: null, sortDirection: 'ASC' },
+            { columnName: 'region', isExpression: false, prefixLength: 8, sortDirection: 'DESC' },
+          ],
+        },
+      ],
+      foreignKeys: [
+        {
+          name: 'fk_orders_account',
+          direction: 'outbound',
+          source: { schemaName: 'app', tableName: 'orders' },
+          target: { schemaName: 'app', tableName: 'accounts' },
+          columns: [{ sourceColumnName: 'account_id', targetColumnName: 'id' }],
+          onDelete: 'CASCADE',
+          onUpdate: 'NO ACTION',
+        },
+        {
+          name: 'fk_order_items_order',
+          direction: 'inbound',
+          source: { schemaName: 'app', tableName: 'order_items' },
+          target: { schemaName: 'app', tableName: 'orders' },
+          columns: [{ sourceColumnName: 'order_id', targetColumnName: 'id' }],
+          onDelete: 'RESTRICT',
+          onUpdate: 'RESTRICT',
+        },
+      ],
+    });
+    assert.equal(calls.length, 3);
+    assert.match(calls[0].sql, /WHERE TABLE_SCHEMA = \? AND TABLE_NAME = \?/);
+    assert.deepEqual(calls[0].values, ['app', 'orders']);
+    const indexCall = calls.find((call) => call.sql.includes('FROM information_schema.STATISTICS'));
+    assert(indexCall !== undefined);
+    assert.match(indexCall.sql, /INDEX_NAME <> 'PRIMARY'/);
+    assert.deepEqual(indexCall.values, ['app', 'orders', 101]);
+    const foreignKeyCall = calls.find((call) => call.sql.includes('FROM information_schema.KEY_COLUMN_USAGE'));
+    assert(foreignKeyCall !== undefined);
+    assert.match(foreignKeyCall.sql, /REFERENTIAL_CONSTRAINTS/);
+    assert.deepEqual(foreignKeyCall.values, ['app', 'orders', 'app', 'orders', 101]);
+  } finally {
+    await client.close();
+  }
+});
+
+test('represents functional indexes without exposing their expressions', async () => {
+  const application = createApplication(async (options) => {
+    const sql = (options as { sql: string }).sql;
+    if (sql.includes('FROM information_schema.TABLES')) return [[{ schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' }]];
+    if (sql.includes('FROM information_schema.STATISTICS')) {
+      return [
+        [
+          {
+            indexName: 'idx_functional',
+            nonUnique: 1,
+            sequenceInIndex: 1,
+            columnName: null,
+            subPart: null,
+            collation: null,
+            indexType: 'BTREE',
+            isVisible: 'NO',
+          },
+        ],
+      ];
+    }
+    return [[]];
+  });
+  const client = await connect(application);
+
+  try {
+    const response = await client.request('tools/call', {
+      name: 'inspect_table_relations',
+      arguments: { schema: 'app', table: 'orders' },
+    });
+    const inspected = JSON.parse(toolText(response));
+    assert.deepEqual(inspected.secondaryIndexes[0].columns, [{ columnName: null, isExpression: true, prefixLength: null, sortDirection: null }]);
+    assert.equal('expression' in inspected.secondaryIndexes[0].columns[0], false);
+  } finally {
+    await client.close();
+  }
+});
+
+test('rejects invalid relationship inspection requests before querying the pool', async () => {
+  let calls = 0;
+  const application = createApplication(async () => {
+    calls += 1;
+    return [[]];
+  });
+  const client = await connect(application);
+
+  try {
+    for (const arguments_ of [
+      {},
+      { schema: 'app' },
+      { schema: '', table: 'orders' },
+      { schema: 'app\narchive', table: 'orders' },
+      { schema: 'app', table: 'orders\u0000archive' },
+      { schema: 'app', table: 123 },
+      { schema: 'app', table: 'orders', extra: true },
+    ]) {
+      const response = await client.request('tools/call', { name: 'inspect_table_relations', arguments: arguments_ });
+      assert.equal(response.result?.isError, true);
+      assert.match(toolText(response), /Invalid arguments/);
+    }
+    assert.equal(calls, 0);
+  } finally {
+    await client.close();
+  }
+});
+
+test('bounds and sanitizes relational metadata failures', async () => {
+  const application = createApplication(async (options) => {
+    const sql = (options as { sql: string }).sql;
+    if (sql.includes('FROM information_schema.TABLES')) return [[{ schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' }]];
+    if (sql.includes('FROM information_schema.STATISTICS')) {
+      return [
+        Array.from({ length: 101 }, (_, index) => ({
+          indexName: `idx_${index}`,
+          nonUnique: 1,
+          sequenceInIndex: 1,
+          columnName: 'id',
+          subPart: null,
+          collation: 'A',
+          indexType: 'BTREE',
+          isVisible: 'YES',
+        })),
+      ];
+    }
+    throw new Error('mysql://user:secret@host/relationship query detail');
+  });
+  const client = await connect(application);
+
+  try {
+    const response = await client.request('tools/call', {
+      name: 'inspect_table_relations',
+      arguments: { schema: 'app', table: 'orders' },
+    });
+    assert.equal(response.result?.isError, true);
+    assert.match(toolText(response), /Unable to inspect the requested table relationships/);
+    assert.doesNotMatch(toolText(response), /secret|query detail/i);
+  } finally {
+    await client.close();
+  }
+});
+
 test('advertises discovery tools as read-only with output schemas', async () => {
   const application = createApplication(async () => [[]]);
   const client = await connect(application);

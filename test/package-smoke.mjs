@@ -31,6 +31,7 @@ const requiredTools = [
   'execute_read_only_query',
   'explain_read_only_query',
   'insert_rows',
+  'inspect_table_relations',
   'list_accessible_schemas',
   'list_accessible_tables',
   'preview_delete_rows',
