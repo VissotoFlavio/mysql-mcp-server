@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 
-import { createMcpApplication } from '../../src/server.js';
+import { bindTransportLifecycle, createMcpApplication } from '../../src/server.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -32,6 +32,48 @@ test('creates an MCP stdio server and retains ownership of the database pool lif
 
   await application.close();
   assert.equal(poolClosed, true);
+});
+
+test('closes the MySQL pool once when the stdio input ends', { timeout: 2_000 }, async () => {
+  let poolCloseCount = 0;
+  let connectionReleaseCount = 0;
+  let notifyClosed: (() => void) | undefined;
+  const poolClosed = new Promise<void>((resolve) => {
+    notifyClosed = resolve;
+  });
+  const application = createMcpApplication({
+    environment: validEnvironment(),
+    driver: {
+      createPool: () =>
+        ({
+          async query() {
+            return [[]];
+          },
+          async getConnection() {
+            return {
+              release() {
+                connectionReleaseCount += 1;
+              },
+            };
+          },
+          async end() {
+            poolCloseCount += 1;
+            notifyClosed?.();
+          },
+        }) as never,
+    },
+  });
+  const input = new PassThrough();
+  const transport = new StdioServerTransport(input, new PassThrough());
+  const lifecycle = bindTransportLifecycle(application, transport);
+
+  await application.server.connect(transport);
+  await application.mysql.verifyConnection();
+  input.end();
+  await poolClosed;
+  await Promise.all([lifecycle.close(), lifecycle.close()]);
+  assert.equal(poolCloseCount, 1);
+  assert.equal(connectionReleaseCount, 1);
 });
 
 test('exposes DML and DDL opt-in state through application composition', async () => {

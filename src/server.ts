@@ -60,6 +60,21 @@ export interface McpApplication {
   close(): Promise<void>;
 }
 
+/** @internal Closes the database pool when the stdio client disconnects. */
+export function bindTransportLifecycle(application: McpApplication, transport: StdioServerTransport): { close(): Promise<void> } {
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    closing ??= Promise.resolve().then(() => application.close());
+    return closing;
+  };
+
+  transport.onclose = () => {
+    void close().catch(writeStartupError);
+  };
+
+  return { close };
+}
+
 export function createMcpApplication(options: McpApplicationOptions = {}): McpApplication {
   const mysql = createConnectionLayer(options);
   const server = new McpServer(SERVER_INFO);
@@ -114,12 +129,7 @@ function writeStartupError(error: unknown): void {
 export async function startMcpServer(): Promise<void> {
   const application = createMcpApplication();
   const transport = new StdioServerTransport();
-  let closing: Promise<void> | undefined;
-
-  const close = (): Promise<void> => {
-    closing ??= application.close();
-    return closing;
-  };
+  const { close } = bindTransportLifecycle(application, transport);
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => {
