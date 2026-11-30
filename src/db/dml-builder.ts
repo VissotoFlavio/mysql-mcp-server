@@ -39,6 +39,11 @@ export interface InsertDmlBuilderInput {
   readonly rows: readonly DmlRow[];
 }
 
+export interface UpsertDmlBuilderInput extends InsertDmlBuilderInput {
+  readonly conflictColumns: readonly string[];
+  readonly updateColumns: readonly string[];
+}
+
 export type DeleteDmlBuilderInput = DmlBuilderInput;
 
 export interface BuiltDmlStatement {
@@ -363,4 +368,18 @@ export function buildInsertStatement(input: InsertDmlBuilderInput): BuiltDmlStat
       .join(', ')}`,
     values,
   );
+}
+
+/** Builds one bounded INSERT ... ON DUPLICATE KEY UPDATE statement from validated metadata. */
+export function buildUpsertStatement(input: UpsertDmlBuilderInput): BuiltDmlStatement {
+  const request = exactDataRecord(input, ['target', 'columns', 'rows', 'conflictColumns', 'updateColumns'], 'input');
+  const columns = normalizedColumns(request.columns, 'columns');
+  const catalog = new Set(columns);
+  const conflictColumns = normalizedColumns(request.conflictColumns, 'conflictColumns').map((column) => assertKnownColumn(column, catalog));
+  const updateColumns = normalizedColumns(request.updateColumns, 'updateColumns').map((column) => assertKnownColumn(column, catalog));
+  if (conflictColumns.length === 0 || updateColumns.length === 0 || updateColumns.some((column) => conflictColumns.includes(column)))
+    fail('invalid_value', 'input');
+  const insert = buildInsertStatement({ target: request.target as DmlTarget, columns, rows: request.rows as DmlRow[] });
+  const updateClause = updateColumns.map((column) => `${escapeIdentifier(column)} = VALUES(${escapeIdentifier(column)})`).join(', ');
+  return immutableStatement(`${insert.sql} ON DUPLICATE KEY UPDATE ${updateClause}`, insert.values);
 }
