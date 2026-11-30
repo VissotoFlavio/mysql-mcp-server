@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [#200 — dml: require preview-bound update and delete confirmations](https://github.com/VissotoFlavio/mysql-mcp-server/issues/200): adds bounded read-only impact previews and short-lived, single-use confirmations bound to the exact normalized request and revalidated target metadata; preview, audit, and public evidence expose no row values.
 - [#199 — discovery: add safe metadata pagination](https://github.com/VissotoFlavio/mysql-mcp-server/issues/199): adds bounded, expiring opaque discovery cursors and non-secret column planning metadata without returning default values or database rows.
 
 ## 0.19.2 - 2026-11-12

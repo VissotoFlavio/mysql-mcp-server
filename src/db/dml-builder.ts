@@ -322,6 +322,20 @@ export function buildDeleteStatement(input: DeleteDmlBuilderInput): BuiltDmlStat
   );
 }
 
+/** Builds the bounded, value-free read used to count a proposed update or delete. */
+export function buildDmlPreviewStatement(input: DmlBuilderInput): BuiltDmlStatement {
+  const request = exactDataRecord(input, ['target', 'filters', 'limit', 'columns', 'primaryKey'], 'input');
+  const columns = normalizedColumns(request.columns, 'input');
+  const catalog = new Set(columns);
+  const filters = compileFilters(normalizeDmlFilters(request.filters, catalog));
+  const limit = validateLimit(request.limit);
+  const orderBy = orderByPrimaryKey(request.primaryKey, catalog);
+  return immutableStatement(
+    `SELECT 1 AS matched FROM ${escapeTarget(request.target as DmlTarget)} WHERE ${filters.sql} ORDER BY ${orderBy} LIMIT ${limit}`,
+    filters.values,
+  );
+}
+
 export function buildInsertStatement(input: InsertDmlBuilderInput): BuiltDmlStatement {
   const request = exactDataRecord(input, ['target', 'columns', 'rows'], 'input');
   const columns = normalizedColumns(request.columns, 'columns');
