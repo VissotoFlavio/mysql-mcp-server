@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- [#211 — story: remove MCP usage gates from structured write capabilities](https://github.com/VissotoFlavio/mysql-mcp-server/issues/211): makes structured DML and DDL tools available without local capability flags, confirmation tokens, metadata-completeness attestations, or drop-schema allowlists. MySQL privileges, bounded structured input, metadata validation, auditing, and no-automatic-retry behavior remain in effect.
+## 0.20.0 - 2026-11-30
 
-## Unreleased
+- [#211 — story: remove MCP usage gates from structured write capabilities](https://github.com/VissotoFlavio/mysql-mcp-server/issues/211): makes structured DML and DDL tools available without local capability flags, confirmation tokens, metadata-completeness attestations, or drop-schema allowlists. MySQL privileges, bounded structured input, metadata validation, auditing, and no-automatic-retry behavior remain in effect.
 
 - [#209 — fix: expose configured drop_table tool to Codex clients](https://github.com/VissotoFlavio/mysql-mcp-server/issues/209): documents the three required Codex launch opt-ins, restart and safe diagnosis flow, and verifies actual MCP tool registration for complete and incomplete configurations.
 - [#202 — ddl: safe incremental capabilities](https://github.com/VissotoFlavio/mysql-mcp-server/issues/202): work in progress; adds the strict structured input and canonical SQL builder for one numeric `CHECK` comparison. MCP execution, metadata and existing-data preflight, defaults, and joined views are pending.
