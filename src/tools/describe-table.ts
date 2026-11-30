@@ -78,11 +78,28 @@ function isTableDescriptionResult(value: unknown): value is TableDescriptionResu
     Array.isArray(result.columns) &&
     result.columns.every(
       (column) =>
-        hasExactProperties(column, ['columnName', 'dataType', 'isNullable', 'columnKey']) &&
+        hasExactProperties(column, [
+          'columnName',
+          'dataType',
+          'isNullable',
+          'columnKey',
+          'columnType',
+          'characterSet',
+          'collation',
+          'isGenerated',
+          'isAutoIncrement',
+          'hasNonNullDefault',
+        ]) &&
         typeof column.columnName === 'string' &&
         typeof column.dataType === 'string' &&
         typeof column.isNullable === 'boolean' &&
-        typeof column.columnKey === 'string',
+        typeof column.columnKey === 'string' &&
+        typeof column.columnType === 'string' &&
+        (typeof column.characterSet === 'string' || column.characterSet === null) &&
+        (typeof column.collation === 'string' || column.collation === null) &&
+        typeof column.isGenerated === 'boolean' &&
+        typeof column.isAutoIncrement === 'boolean' &&
+        typeof column.hasNonNullDefault === 'boolean',
     )
   );
 }
@@ -135,12 +152,29 @@ function tableDescriptionOutputJsonSchema(): Record<string, unknown> {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['columnName', 'dataType', 'isNullable', 'columnKey'],
+          required: [
+            'columnName',
+            'dataType',
+            'isNullable',
+            'columnKey',
+            'columnType',
+            'characterSet',
+            'collation',
+            'isGenerated',
+            'isAutoIncrement',
+            'hasNonNullDefault',
+          ],
           properties: {
             columnName: { type: 'string' },
             dataType: { type: 'string' },
             isNullable: { type: 'boolean' },
             columnKey: { type: 'string' },
+            columnType: { type: 'string' },
+            characterSet: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            collation: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            isGenerated: { type: 'boolean' },
+            isAutoIncrement: { type: 'boolean' },
+            hasNonNullDefault: { type: 'boolean' },
           },
         },
       },

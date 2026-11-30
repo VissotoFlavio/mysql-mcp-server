@@ -116,7 +116,20 @@ test('rejects malformed table identity metadata', async () => {
       observed.metadataRevision,
       createTableMetadataRevision({
         table: { schemaName: 'app', tableName: 'orders', tableType: 'BASE TABLE' },
-        columns: [{ columnName: 'id', dataType: 'bigint', isNullable: false, columnKey: 'PRI' }],
+        columns: [
+          {
+            columnName: 'id',
+            dataType: 'bigint',
+            isNullable: false,
+            columnKey: 'PRI',
+            columnType: 'bigint',
+            characterSet: null,
+            collation: null,
+            isGenerated: false,
+            isAutoIncrement: false,
+            hasNonNullDefault: false,
+          },
+        ],
       }),
     );
     assert.equal(
