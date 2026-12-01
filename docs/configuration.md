@@ -65,12 +65,12 @@ There are no `MYSQL_DML_ENABLED`, `MYSQL_DDL_ENABLED`, destructive-operation fla
 
 ## Migration-administration capabilities
 
-The package contains bounded migration-administration capabilities. Each requires its own explicit opt-in. This release registers only `create_migration_principal`; grant and trigger tools remain unavailable.
+The package contains bounded migration-administration capabilities. Each requires its own explicit opt-in. This release registers `create_migration_principal` and `grant_migration_privileges`; trigger tools remain unavailable.
 
 | Variable                                                   | Default | Purpose                                                                                                                |
 | ---------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED`           | `false` | Registers the bounded `create_migration_principal` capability.                                                         |
-| `MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED`           | `false` | Enables only the future bounded scoped-grant capability.                                                               |
+| `MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED`           | `false` | Registers the structured schema/table `grant_migration_privileges` capability.                                         |
 | `MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED` | `false` | Enables only the future bounded append-only trigger capability.                                                        |
 | `MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES`              | —       | Strict JSON map of allowed named principal-password environment references. Required if principal creation is enabled. |
 
@@ -86,11 +86,13 @@ The matching password variable is resolved only by the server's internal executo
 
 Its confirmation is deterministic and target-bound. For a placeholder account `migration_executor@%`, the confirmation is `confirm:create_migration_principal:{"kind":"principal","principal":"migration_executor@%"}`. The tool reads the effective principal for redacted audit correlation, preflights the exact account absence immediately before mutation, and returns a conflict if it already exists. A post-submission unknown outcome must be verified against the exact account before submitting another request; the server never retries it automatically.
 
+`grant_migration_privileges` accepts `{ user, host, privileges, target, confirmation }`, where `target` is exactly `{ scope: "schema", schema }` or `{ scope: "table", schema, table }`. The MCP accepts structurally valid MySQL privilege names without a business allowlist, including multiword and dynamic privilege names. It does not accept raw `GRANT` SQL, role assignment, global scope, column lists, or `WITH` clauses. MySQL determines whether each supplied privilege is valid at the selected scope and whether the configured account may grant it. The confirmation binds the principal, target and privilege list. A repeated grant is submitted to MySQL rather than converted into an MCP no-op; its normalized execution metadata is returned without raw driver messages.
+
 Audit records contain only hashes and target kind; they never contain passwords, SQL text, trigger bodies or raw driver messages.
 
 ## Authorization
 
-Current MCP tools do not grant, elevate, or switch MySQL permissions. Grant only the MySQL privileges appropriate for the account and target schemas. `create_migration_principal` requires a separately configured administrative connection with `CREATE USER` and read access to the exact account metadata in `mysql.user`; do not give that principal broader privileges than operationally required. Structured tools still validate identifiers, input bounds, target shape, and relevant metadata; they do not expose arbitrary SQL or dynamic connection settings.
+Current MCP tools do not grant, elevate, or switch MySQL permissions except through the explicit migration-administration tools. Grant only the MySQL privileges appropriate for the account and target schemas. `create_migration_principal` requires a separately configured administrative connection with `CREATE USER` and read access to the exact account metadata in `mysql.user`. `grant_migration_privileges` requires the MySQL privileges needed to grant the requested privilege, plus read access to the exact account metadata in `mysql.user` and target metadata in `information_schema`. Do not give that principal broader privileges than operationally required. Structured tools still validate identifiers, input bounds, target shape, and relevant metadata; they do not expose arbitrary SQL or dynamic connection settings.
 
 `DROP`, `TRUNCATE`, and other irreversible operations execute directly from their structured input. They remain audited, never retry automatically after uncertain outcomes, and should be followed by read-only verification.
 
@@ -99,3 +101,5 @@ Current MCP tools do not grant, elevate, or switch MySQL permissions. Grant only
 Variables beginning with `MYSQL_*_INTEGRATION_TEST` and matching confirmation variables guard repository integration tests only. They are not runtime capability switches. Set them only for an explicitly authorized, disposable target; never place real credentials or production object names in committed files or public evidence.
 
 The `create_migration_principal` integration test additionally requires all of the following: `MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_INTEGRATION_TEST=true`, `MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_INTEGRATION_CONFIRM=isolated-migration-principal-create-drop`, `MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED=true`, a fresh `MYSQL_MIGRATION_ADMIN_INTEGRATION_USER` beginning with `mcp_migration_test_`, `MYSQL_MIGRATION_ADMIN_INTEGRATION_HOST`, and an approved `MYSQL_MIGRATION_ADMIN_INTEGRATION_CREDENTIAL_REFERENCE`. It verifies absence before execution and removes only that exact test principal afterwards.
+
+The `grant_migration_privileges` integration test additionally requires `MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_INTEGRATION_TEST=true`, `MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_INTEGRATION_CONFIRM=isolated-migration-grant-create-revoke-drop`, `MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED=true`, and fresh `MYSQL_MIGRATION_GRANT_INTEGRATION_SCHEMA` and `MYSQL_MIGRATION_GRANT_INTEGRATION_USER` values beginning with `mcp_migration_test_`, plus `MYSQL_MIGRATION_GRANT_INTEGRATION_HOST`. It creates and removes only those fresh disposable objects.

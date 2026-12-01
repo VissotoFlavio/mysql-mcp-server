@@ -38,6 +38,7 @@ import { registerDropSchemaTool } from './tools/drop-schema.js';
 import { registerDropTableTool } from './tools/drop-table.js';
 import { registerDropViewTool } from './tools/drop-view.js';
 import { registerExplainQueryTool } from './tools/explain.js';
+import { registerGrantMigrationPrivilegesTool } from './tools/grant-migration-privileges.js';
 import { registerInsertRowsTool } from './tools/insert-rows.js';
 import { registerReadOnlyQueryTool } from './tools/query.js';
 import { registerRenameTableTool } from './tools/rename-table.js';
@@ -104,6 +105,13 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   registerDeleteRowsTool(server, mysql);
   if (migrationAdministration.enabled.create_migration_principal) {
     registerCreateMigrationPrincipalTool(server, mysql, {
+      configuration: migrationAdministration,
+      environment,
+      auditWriter: options.migrationAdministrationAuditWriter,
+    });
+  }
+  if (migrationAdministration.enabled.grant_migration_privileges) {
+    registerGrantMigrationPrivilegesTool(server, mysql, {
       configuration: migrationAdministration,
       environment,
       auditWriter: options.migrationAdministrationAuditWriter,

@@ -24,6 +24,7 @@ import { normalizeDropIndexInput, type DropIndexInput } from '../tools/drop-inde
 import { normalizeDropSchemaInput, type DropSchemaInput } from '../tools/drop-schema-input.js';
 import { normalizeDropTableInput, type DropTableInput } from '../tools/drop-table-input.js';
 import { normalizeDropViewInput, type DropViewInput } from '../tools/drop-view-input.js';
+import { normalizeGrantMigrationPrivilegesInput, type GrantMigrationPrivilegesInput } from '../tools/grant-migration-privileges-input.js';
 import { normalizeRenameTableInput, type RenameTableInput } from '../tools/rename-table-input.js';
 import { normalizeTruncateTableInput, type TruncateTableInput } from '../tools/truncate-table-input.js';
 
@@ -60,6 +61,7 @@ import {
 } from './dml-builder.js';
 import { sanitizeDmlDriverCode } from './dml-error-codes.js';
 import { validateDropSchemaMetadata, verifyDropSchemaMetadata } from './metadata.js';
+import { buildGrantMigrationPrivilegesStatement } from './migration-grant-builder.js';
 import { buildCreateMigrationPrincipalStatement } from './migration-principal-builder.js';
 import {
   assertAlterTableAddColumnSql,
@@ -81,6 +83,7 @@ import {
   assertRenameTableSql,
   assertTruncateTableSql,
   assertDmlSql,
+  assertGrantMigrationPrivilegesSql,
   DdlPolicyError,
   DmlPolicyError,
   MigrationAdministrationPolicyError,
@@ -397,6 +400,7 @@ declare const alterTableModifyColumnStatementBrand: unique symbol;
 declare const alterTableRenameColumnStatementBrand: unique symbol;
 declare const renameTableStatementBrand: unique symbol;
 declare const createMigrationPrincipalStatementBrand: unique symbol;
+declare const grantMigrationPrivilegesStatementBrand: unique symbol;
 
 export interface DmlStatement {
   readonly [dmlStatementBrand]: true;
@@ -455,6 +459,9 @@ export interface RenameTableStatement {
 }
 export interface CreateMigrationPrincipalStatement {
   readonly [createMigrationPrincipalStatementBrand]: true;
+}
+export interface GrantMigrationPrivilegesStatement {
+  readonly [grantMigrationPrivilegesStatementBrand]: true;
 }
 
 export interface DmlConnectionLayer {
@@ -522,6 +529,7 @@ export interface DdlConnectionLayer {
 
 export interface MigrationAdministrationConnectionLayer {
   executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult>;
+  executeGrantMigrationPrivileges(statement: GrantMigrationPrivilegesStatement): Promise<CreateTableExecutionResult>;
 }
 
 export interface ConnectionLayer {
@@ -590,6 +598,10 @@ interface MigrationAdministrationStatementData {
   readonly values: ExecuteValues;
 }
 const migrationAdministrationStatementRegistry = new WeakMap<CreateMigrationPrincipalStatement, MigrationAdministrationStatementData>();
+interface MigrationGrantStatementData {
+  readonly sql: string;
+}
+const migrationGrantStatementRegistry = new WeakMap<GrantMigrationPrivilegesStatement, MigrationGrantStatementData>();
 
 /** Creates the sole executable CREATE USER capability from normalized input and an internally resolved password. */
 export function createCreateMigrationPrincipalStatement(input: CreateMigrationPrincipalInput, password: string): CreateMigrationPrincipalStatement {
@@ -603,6 +615,21 @@ export function createCreateMigrationPrincipalStatement(input: CreateMigrationPr
   }
   const statement = Object.freeze({}) as CreateMigrationPrincipalStatement;
   migrationAdministrationStatementRegistry.set(statement, Object.freeze(statementData));
+  return statement;
+}
+
+/** Creates the sole executable GRANT capability from validated schema- or table-scoped input. */
+export function createGrantMigrationPrivilegesStatement(input: GrantMigrationPrivilegesInput): GrantMigrationPrivilegesStatement {
+  let normalized: GrantMigrationPrivilegesInput;
+  let statementData: MigrationGrantStatementData;
+  try {
+    normalized = normalizeGrantMigrationPrivilegesInput(input);
+    statementData = buildGrantMigrationPrivilegesStatement(normalized);
+  } catch {
+    throw new MigrationAdministrationPolicyError();
+  }
+  const statement = Object.freeze({}) as GrantMigrationPrivilegesStatement;
+  migrationGrantStatementRegistry.set(statement, Object.freeze(statementData));
   return statement;
 }
 
@@ -1256,6 +1283,31 @@ export function createConnectionLayer({
     }
   }
 
+  async function executeGrantMigrationPrivileges(statement: GrantMigrationPrivilegesStatement): Promise<CreateTableExecutionResult> {
+    let statementData: MigrationGrantStatementData | undefined;
+    try {
+      if (typeof statement !== 'object' || statement === null || !migrationGrantStatementRegistry.has(statement))
+        throw new MigrationAdministrationPolicyError();
+      statementData = migrationGrantStatementRegistry.get(statement);
+      if (statementData === undefined) throw new MigrationAdministrationPolicyError();
+      assertGrantMigrationPrivilegesSql(statementData.sql);
+    } catch {
+      throw new MigrationAdministrationInputError();
+    }
+
+    let submitted = false;
+    try {
+      submitted = true;
+      const [result] = await pool.execute({ sql: statementData.sql, timeout: config.queryTimeoutMs });
+      return normalizeCreateTableResult(result, 0);
+    } catch (error) {
+      if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
+        throw new MigrationAdministrationExecutionError(submitted);
+      if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
+      throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
+    }
+  }
+
   const ddl: DdlConnectionLayer = Object.freeze({
     async executeCreateSchema(statement: CreateSchemaStatement): Promise<CreateTableExecutionResult> {
       const [result] = await executeDdlWithOperationId(statement, 'create_schema');
@@ -1354,7 +1406,10 @@ export function createConnectionLayer({
     executeRenameTableWithOperationId: (statement: RenameTableStatement) => executeDdlWithOperationId(statement, 'rename_table'),
   });
 
-  const migrationAdministration: MigrationAdministrationConnectionLayer = Object.freeze({ executeCreateMigrationPrincipal });
+  const migrationAdministration: MigrationAdministrationConnectionLayer = Object.freeze({
+    executeCreateMigrationPrincipal,
+    executeGrantMigrationPrivileges,
+  });
 
   return Object.freeze({
     queryTimeoutMs: config.queryTimeoutMs,

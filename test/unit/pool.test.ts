@@ -9,6 +9,7 @@ import {
   createAuditedDmlStatement,
   createConnectionLayer,
   createCreateMigrationPrincipalStatement,
+  createGrantMigrationPrivilegesStatement,
   type ConnectionLayer,
   wasDmlSubmitted,
   verifyConnection,
@@ -746,6 +747,51 @@ test('creates migration principals only through an opaque canonical capability',
   for (const forged of [{ sql: "CREATE USER 'other'@'%' IDENTIFIED BY ?" }, new Proxy(statement, {})]) {
     await assert.rejects(
       () => layer.migrationAdministration.executeCreateMigrationPrincipal(forged as never),
+      (error: unknown) => error instanceof MigrationAdministrationInputError,
+    );
+  }
+  assert.equal(executeCalls, 1);
+  await layer.close();
+});
+
+test('grants migration privileges only through an opaque canonical capability', async () => {
+  let executeCalls = 0;
+  let receivedOptions: unknown;
+  const layer = createConnectionLayer({
+    environment: validEnvironment(),
+    driver: {
+      createPool() {
+        return {
+          async query() {
+            return [[]];
+          },
+          async execute(options: unknown) {
+            executeCalls += 1;
+            receivedOptions = options;
+            return [{ affectedRows: 0, warningStatus: 0 }, []];
+          },
+          async end() {},
+        } as never;
+      },
+    },
+  });
+  const statement = createGrantMigrationPrivilegesStatement({
+    user: 'migration_executor',
+    host: '%',
+    privileges: ['select', 'alter'],
+    target: { scope: 'schema', schema: 'app' },
+    confirmation: 'confirm:grant_migration_privileges:placeholder',
+  });
+
+  const result = await layer.migrationAdministration.executeGrantMigrationPrivileges(statement);
+
+  assert.deepEqual(result, { warningStatus: 0 });
+  assert.equal(executeCalls, 1);
+  assert.deepEqual(receivedOptions, { sql: "GRANT SELECT, ALTER ON `app`.* TO 'migration_executor'@'%'", timeout: 30_000 });
+
+  for (const forged of [{ sql: "GRANT SELECT ON `app`.* TO 'other'@'%'" }, new Proxy(statement, {})]) {
+    await assert.rejects(
+      () => layer.migrationAdministration.executeGrantMigrationPrivileges(forged as never),
       (error: unknown) => error instanceof MigrationAdministrationInputError,
     );
   }

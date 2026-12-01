@@ -13,6 +13,14 @@ export type MigrationAdministrationTarget =
   | Readonly<{ kind: 'principal'; principal: string }>
   | Readonly<{ kind: 'schema'; schema: string }>
   | Readonly<{ kind: 'table'; schema: string; table: string }>
+  | Readonly<{
+      kind: 'grant';
+      principal: string;
+      scope: 'schema' | 'table';
+      schema: string;
+      table?: string;
+      privileges: string;
+    }>
   | Readonly<{ kind: 'trigger'; schema: string; table: string; trigger: string }>;
 
 export interface MigrationPrincipalCredentialReference {
@@ -69,7 +77,7 @@ const OPERATION_ENVIRONMENT_NAMES: Readonly<Record<MigrationAdministrationOperat
 });
 const REFERENCE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 const PASSWORD_ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
-const IDENTIFIER = /^(?=.{1,512}$)[^\0\r\n]+$/u;
+const IDENTIFIER = /^(?=.{1,4096}$)[^\0\r\n]+$/u;
 const MAX_CREDENTIAL_REFERENCES = 16;
 
 const OUTCOMES = Object.freeze({
@@ -246,9 +254,13 @@ function normalizedTarget(target: MigrationAdministrationTarget): Readonly<Recor
         ? ['kind', 'schema']
         : target.kind === 'table'
           ? ['kind', 'schema', 'table']
-          : target.kind === 'trigger'
-            ? ['kind', 'schema', 'table', 'trigger']
-            : undefined;
+          : target.kind === 'grant' && target.scope === 'schema'
+            ? ['kind', 'principal', 'scope', 'schema', 'privileges']
+            : target.kind === 'grant' && target.scope === 'table'
+              ? ['kind', 'principal', 'scope', 'schema', 'table', 'privileges']
+              : target.kind === 'trigger'
+                ? ['kind', 'schema', 'table', 'trigger']
+                : undefined;
   if (expected === undefined || Object.keys(target).length !== expected.length || Object.keys(target).some((key) => !expected.includes(key)))
     throw new MigrationAdministrationInputError();
   const normalized = Object.create(null) as Record<string, string>;
