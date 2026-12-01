@@ -363,14 +363,17 @@ export type CreateTableExecutionResult = Readonly<{
   warningStatus: number;
 }>;
 
-function normalizeCreateTableResult(result: unknown, expectedAffectedRows = 0): CreateTableExecutionResult {
+function normalizeCreateTableResult(result: unknown, expectedAffectedRows: number | undefined): CreateTableExecutionResult {
   try {
     if (typeof result !== 'object' || result === null || !Object.hasOwn(result, 'affectedRows') || !Object.hasOwn(result, 'warningStatus')) {
       throw new DdlResultError();
     }
     const record = result as Record<string, unknown>;
     if (
-      record.affectedRows !== expectedAffectedRows ||
+      typeof record.affectedRows !== 'number' ||
+      !Number.isSafeInteger(record.affectedRows) ||
+      record.affectedRows < 0 ||
+      (expectedAffectedRows !== undefined && record.affectedRows !== expectedAffectedRows) ||
       typeof record.warningStatus !== 'number' ||
       !Number.isSafeInteger(record.warningStatus) ||
       record.warningStatus < 0
@@ -1251,7 +1254,7 @@ export function createConnectionLayer({
       audit.markSubmitted();
       submitted = true;
       const [result] = await (exclusiveConnection ?? pool).execute({ sql: statementData.sql, timeout: config.queryTimeoutMs });
-      const normalizedResult = normalizeCreateTableResult(result, expected === 'create_schema' || expected === 'drop_schema' ? 1 : 0);
+      const normalizedResult = normalizeCreateTableResult(result, expected === 'create_schema' ? 1 : expected === 'drop_schema' ? undefined : 0);
       if (expected === 'drop_schema') {
         const dropSchemaInput = (statementData as Extract<DdlStatementData, { operation: 'drop_schema' }>).input;
         if (metadataLayer === undefined) throw new DdlResultError();

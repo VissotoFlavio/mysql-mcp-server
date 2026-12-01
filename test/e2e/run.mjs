@@ -22,10 +22,16 @@ const auditedEventNames = new Set(['ddl_attempt', 'dml_attempt']);
 export const E2E_FIXTURES = Object.freeze({
   database: 'mcp_e2e_anchor',
   profiles: Object.freeze({ migrationAdmin: 'migration_admin', reader: 'reader', writer: 'writer' }),
-  schemas: Object.freeze({ structural: 'mcp_e2e_structural' }),
+  schemas: Object.freeze({ destructive: 'mcp_e2e_destructive', structural: 'mcp_e2e_structural' }),
   users: Object.freeze({ migrationAdmin: 'mcp_e2e_migration_admin', reader: 'mcp_e2e_reader', writer: 'mcp_e2e_runner' }),
   tables: Object.freeze({
     dml: 'mcp_e2e_mutations',
+    destructiveColumn: 'mcp_e2e_destructive_column',
+    destructiveIndex: 'mcp_e2e_destructive_index',
+    destructiveTable: 'mcp_e2e_destructive_table',
+    destructiveTruncate: 'mcp_e2e_destructive_truncate',
+    destructiveView: 'mcp_e2e_destructive_view',
+    destructiveViewSource: 'mcp_e2e_destructive_view_source',
     relations: 'mcp_e2e_relations',
     records: 'mcp_e2e_records',
     structuralBase: 'mcp_e2e_structural_base',
@@ -232,6 +238,26 @@ function createStdioClient(profile, environment) {
         if (Date.now() >= deadline) throw failure();
         await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
         events = auditEvents.filter((event) => event.event === eventName);
+      }
+      return events;
+    },
+    async waitForAuditOperationEvents(eventName, operationIds) {
+      if (
+        !auditedEventNames.has(eventName) ||
+        !Array.isArray(operationIds) ||
+        operationIds.length === 0 ||
+        operationIds.some((operationId) => typeof operationId !== 'string' || operationId.length === 0) ||
+        new Set(operationIds).size !== operationIds.length
+      ) {
+        throw failure();
+      }
+      const expectedIds = new Set(operationIds);
+      const deadline = Date.now() + responseTimeoutMs;
+      let events = auditEvents.filter((event) => event.event === eventName && expectedIds.has(event.operationId));
+      while (events.length < operationIds.length * 2) {
+        if (Date.now() >= deadline) throw failure();
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+        events = auditEvents.filter((event) => event.event === eventName && expectedIds.has(event.operationId));
       }
       return events;
     },

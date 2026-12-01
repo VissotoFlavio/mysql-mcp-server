@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { runE2eSuite } from './run.mjs';
+import { runDestructiveCleanupFailureScenario, runDestructiveDdlScenarios } from './destructive-ddl-scenarios.mjs';
 import { runDmlScenarios } from './dml-scenarios.mjs';
 import { runReadOnlyScenarios } from './read-only-scenarios.mjs';
 import { runStructuralDdlScenarios } from './structural-ddl-scenarios.mjs';
@@ -89,26 +90,27 @@ async function runLocalE2eSuite() {
 
   const port = resolvePort(docker([...composeArguments, 'port', 'mysql', '3306']));
 
-  await runE2eSuite(
-    {
-      database: environment.MYSQL_E2E_ANCHOR_DATABASE,
-      host: '127.0.0.1',
-      port,
-      bootstrap: {
-        password: environment.MYSQL_E2E_ROOT_PASSWORD,
-        user: 'root',
-      },
-      writer: {
-        password: environment.MYSQL_E2E_RUNNER_PASSWORD,
-        user: environment.MYSQL_E2E_RUNNER_USER,
-      },
+  const runtime = {
+    database: environment.MYSQL_E2E_ANCHOR_DATABASE,
+    host: '127.0.0.1',
+    port,
+    bootstrap: {
+      password: environment.MYSQL_E2E_ROOT_PASSWORD,
+      user: 'root',
     },
-    async (harness) => {
-      await runReadOnlyScenarios(harness);
-      await runDmlScenarios(harness);
-      await runStructuralDdlScenarios(harness);
+    writer: {
+      password: environment.MYSQL_E2E_RUNNER_PASSWORD,
+      user: environment.MYSQL_E2E_RUNNER_USER,
     },
-  );
+  };
+
+  await runDestructiveCleanupFailureScenario(runtime);
+  await runE2eSuite(runtime, async (harness) => {
+    await runReadOnlyScenarios(harness);
+    await runDmlScenarios(harness);
+    await runStructuralDdlScenarios(harness);
+    await runDestructiveDdlScenarios(harness);
+  });
 }
 
 try {

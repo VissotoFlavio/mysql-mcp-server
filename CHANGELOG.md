@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#236 — task: cover destructive DDL MCP capabilities and recovery cleanup end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/236): exercises truncate, index/view/table/column/schema removal and cleanup recovery through real MCP stdio against disposable MySQL fixtures. It also accepts MySQL's variable `DROP SCHEMA` object count only when post-execution metadata confirms the schema is absent, with sanitized audit/error coverage.
+
 - [#234 — task: cover schema and structural DDL MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/234): exercises isolated schema creation, tables, views, indexes, column evolution, table rename and foreign-key lifecycle through real MCP stdio against disposable MySQL fixtures, with metadata verification and sanitized audit/error coverage.
 
 - [#230 — task: cover DML MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/230): exercises insert, bounded update/delete previews and writes, zero-match handling, bounded read verification, rejected input, redacted audit events and no-automatic-retry outcomes through real MCP stdio against disposable MySQL fixtures.
