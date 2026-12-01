@@ -226,9 +226,11 @@ function safeMigrationAdministrationDriverCode(error: unknown): string | undefin
           'ER_ACCESS_DENIED_ERROR',
           'ER_DBACCESS_DENIED_ERROR',
           'ER_TABLEACCESS_DENIED_ERROR',
+          'ER_SPECIFIC_ACCESS_DENIED_ERROR',
           '1044',
           '1045',
           '1142',
+          '1227',
           'ER_CANNOT_USER',
           '1396',
         ].includes(code)
@@ -610,7 +612,7 @@ interface MigrationTriggerStatementData {
 const migrationTriggerStatementRegistry = new WeakMap<CreateAppendOnlyTriggerStatement, MigrationTriggerStatementData>();
 interface MigrationAdministrationStatementData {
   readonly sql: string;
-  readonly values: ExecuteValues;
+  readonly values: readonly [string];
 }
 const migrationAdministrationStatementRegistry = new WeakMap<CreateMigrationPrincipalStatement, MigrationAdministrationStatementData>();
 interface MigrationGrantStatementData {
@@ -1303,7 +1305,8 @@ export function createConnectionLayer({
     let submitted = false;
     try {
       submitted = true;
-      const [result] = await pool.execute({ sql: statementData.sql, timeout: config.queryTimeoutMs });
+      // MySQL does not support CREATE TRIGGER through the prepared-statement protocol.
+      const [result] = await pool.query({ sql: statementData.sql, timeout: config.queryTimeoutMs });
       return normalizeCreateTableResult(result, 0);
     } catch (error) {
       if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
@@ -1325,16 +1328,45 @@ export function createConnectionLayer({
       throw new MigrationAdministrationInputError();
     }
 
+    let connection: PoolConnection | undefined;
     let submitted = false;
     try {
+      connection = await pool.getConnection();
+      const [rows] = await connection.query({
+        sql: 'SELECT @@SESSION.sql_mode AS sqlMode, @@SESSION.character_set_client AS characterSet',
+        timeout: config.queryTimeoutMs,
+      });
+      const settings = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
+      if (
+        typeof settings !== 'object' ||
+        settings === null ||
+        !('sqlMode' in settings) ||
+        typeof settings.sqlMode !== 'string' ||
+        !('characterSet' in settings) ||
+        settings.characterSet !== 'utf8mb4'
+      ) {
+        throw new MigrationAdministrationExecutionError(false);
+      }
+      const password = statementData.values[0];
+      // CREATE USER requires a literal password. Escape for the same connection that will send it.
+      const passwordLiteral = settings.sqlMode.split(',').includes('NO_BACKSLASH_ESCAPES')
+        ? "'" + password.replaceAll("'", "''") + "'"
+        : mysql.escape(password);
+      const sql = statementData.sql.slice(0, -1) + passwordLiteral;
       submitted = true;
-      const [result] = await pool.execute({ sql: statementData.sql, timeout: config.queryTimeoutMs }, statementData.values);
+      const [result] = await connection.query({ sql, timeout: config.queryTimeoutMs });
       return normalizeCreateTableResult(result, 0);
     } catch (error) {
-      if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
+      if (isQueryTimeout(error) || isTransportLoss(error)) {
+        connection?.destroy();
+        connection = undefined;
         throw new MigrationAdministrationExecutionError(submitted);
+      }
+      if (!submitted || safeInstanceOf(error, DdlResultError)) throw new MigrationAdministrationExecutionError(submitted);
       if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
       throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
+    } finally {
+      connection?.release();
     }
   }
 

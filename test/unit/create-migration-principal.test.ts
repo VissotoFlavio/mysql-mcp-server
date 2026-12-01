@@ -39,7 +39,6 @@ function environment() {
 async function connectedApplication(options: ConnectedApplicationOptions = {}) {
   const auditLines: string[] = [];
   let executeOptions: unknown;
-  let executeValues: unknown;
   let executeCalls = 0;
   const application = createMcpApplication({
     environment: environment(),
@@ -55,11 +54,17 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
             }
             assert.fail(`unexpected query ${query.sql}`);
           },
-          async execute(receivedOptions: unknown, receivedValues: unknown) {
-            executeCalls += 1;
-            executeOptions = receivedOptions;
-            executeValues = receivedValues;
-            return (options.execute === undefined ? [{ affectedRows: 0, warningStatus: 0 }, []] : await options.execute()) as never;
+          async getConnection() {
+            return {
+              async query(receivedOptions: { sql: string }) {
+                if (receivedOptions.sql.startsWith('SELECT @@SESSION.sql_mode')) return [[{ sqlMode: '', characterSet: 'utf8mb4' }], []];
+                executeCalls += 1;
+                executeOptions = receivedOptions;
+                return options.execute === undefined ? [{ affectedRows: 0, warningStatus: 0 }, []] : await options.execute();
+              },
+              release() {},
+              destroy() {},
+            };
           },
           async end() {},
         }) as never,
@@ -91,9 +96,6 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
     get executeOptions() {
       return executeOptions;
     },
-    get executeValues() {
-      return executeValues;
-    },
     get executeCalls() {
       return executeCalls;
     },
@@ -110,7 +112,7 @@ test('accepts MySQL wildcard hosts while rejecting SQL-shaped account input', ()
   assert.throws(() => normalizeCreateMigrationPrincipalInput(argumentsFor({ user: "admin'" })), CreateMigrationPrincipalInputValidationError);
 });
 
-test('builds only a prepared canonical CREATE USER statement without putting the password in SQL', () => {
+test('builds a canonical CREATE USER template and keeps the password separate', () => {
   const statement = buildCreateMigrationPrincipalStatement(argumentsFor(), password);
   assert.equal(statement.sql, "CREATE USER 'migration_executor'@'%' IDENTIFIED BY ?");
   assert.deepEqual(statement.values, [password]);
@@ -122,8 +124,10 @@ test('creates one absent principal with a redacted audit lifecycle and no secret
   try {
     const response = await context.request('tools/call', { name: 'create_migration_principal', arguments: argumentsFor() });
     assert.equal(response.result?.isError, undefined);
-    assert.deepEqual(context.executeOptions, { sql: "CREATE USER 'migration_executor'@'%' IDENTIFIED BY ?", timeout: 30_000 });
-    assert.deepEqual(context.executeValues, [password]);
+    assert.deepEqual(context.executeOptions, {
+      sql: "CREATE USER 'migration_executor'@'%' IDENTIFIED BY '" + password + "'",
+      timeout: 30_000,
+    });
     assert.deepEqual((response.result?.structuredContent as Record<string, unknown>).target, { user, host });
     assert.doesNotMatch(JSON.stringify(response), new RegExp(`${password}|CREATE USER|migration_admin@localhost`));
     assert.equal(context.auditLines.length, 2);

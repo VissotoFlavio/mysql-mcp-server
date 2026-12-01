@@ -13,17 +13,24 @@ import mysql from 'mysql2/promise';
 
 const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const serverEntrypoint = resolve(repositoryRoot, 'dist', 'server.js');
-const responseTimeoutMs = 10_000;
+const responseTimeoutMs = 40_000;
+const auditTimeoutMs = 10_000;
 const shutdownTimeoutMs = 5_000;
 const maximumAuditEventCount = 64;
 const maximumAuditLineLength = 8_192;
-const auditedEventNames = new Set(['ddl_attempt', 'dml_attempt']);
+const auditedEventNames = new Set(['ddl_attempt', 'dml_attempt', 'migration_administration_attempt']);
 
 export const E2E_FIXTURES = Object.freeze({
   database: 'mcp_e2e_anchor',
-  profiles: Object.freeze({ migrationAdmin: 'migration_admin', reader: 'reader', writer: 'writer' }),
-  schemas: Object.freeze({ destructive: 'mcp_e2e_destructive', structural: 'mcp_e2e_structural' }),
-  users: Object.freeze({ migrationAdmin: 'mcp_e2e_migration_admin', reader: 'mcp_e2e_reader', writer: 'mcp_e2e_runner' }),
+  profiles: Object.freeze({ migrationAdmin: 'migration_admin', migrationLimited: 'migration_limited', reader: 'reader', writer: 'writer' }),
+  schemas: Object.freeze({ destructive: 'mcp_e2e_destructive', migration: 'mcp_e2e_migration', structural: 'mcp_e2e_structural' }),
+  users: Object.freeze({
+    migrationAdmin: 'mcp_e2e_migration_admin',
+    migrationExecutor: 'mcp_e2e_migration_executor',
+    migrationLimited: 'mcp_e2e_migration_limited',
+    reader: 'mcp_e2e_reader',
+    writer: 'mcp_e2e_runner',
+  }),
   tables: Object.freeze({
     dml: 'mcp_e2e_mutations',
     destructiveColumn: 'mcp_e2e_destructive_column',
@@ -44,8 +51,20 @@ export const E2E_FIXTURES = Object.freeze({
 
 const migrationToolNames = Object.freeze(['create_migration_principal', 'grant_migration_privileges', 'create_append_only_trigger']);
 
+class SanitizedE2eError extends Error {}
+
 function failure(message = 'The E2E MCP stdio harness could not complete the disposable test run.') {
-  return new Error(message);
+  return new SanitizedE2eError(message);
+}
+
+// Labels must be supplied by the suite, never by the server or the database.
+export async function runE2ePhase(label, run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof SanitizedE2eError) throw error;
+    throw failure('The disposable E2E phase failed: ' + label + '.');
+  }
 }
 
 function object(value) {
@@ -79,7 +98,8 @@ function assertRuntime(runtime) {
 function createProfiles(runtime) {
   const secrets = Object.freeze({
     MYSQL_E2E_MIGRATION_ADMIN_PASSWORD: randomUUID() + 'A1!',
-    MYSQL_E2E_MIGRATION_EXECUTOR_PASSWORD: randomUUID() + 'A1!',
+    MYSQL_E2E_MIGRATION_EXECUTOR_PASSWORD: randomUUID() + "A1!\\'",
+    MYSQL_E2E_MIGRATION_LIMITED_PASSWORD: randomUUID() + 'A1!',
     MYSQL_E2E_READER_PASSWORD: randomUUID() + 'A1!',
     MYSQL_E2E_WRITER_PASSWORD: runtime.writer.password,
   });
@@ -93,6 +113,7 @@ function createProfiles(runtime) {
         [E2E_FIXTURES.profiles.reader]: profile(E2E_FIXTURES.users.reader, 'MYSQL_E2E_READER_PASSWORD'),
         [E2E_FIXTURES.profiles.writer]: profile(E2E_FIXTURES.users.writer, 'MYSQL_E2E_WRITER_PASSWORD'),
         [E2E_FIXTURES.profiles.migrationAdmin]: profile(E2E_FIXTURES.users.migrationAdmin, 'MYSQL_E2E_MIGRATION_ADMIN_PASSWORD'),
+        [E2E_FIXTURES.profiles.migrationLimited]: profile(E2E_FIXTURES.users.migrationLimited, 'MYSQL_E2E_MIGRATION_LIMITED_PASSWORD'),
       }),
     }),
     secrets,
@@ -106,7 +127,7 @@ function serverEnvironment(configPath, profile, secrets) {
   }
 
   Object.assign(environment, secrets, { MYSQL_MCP_CONFIG_FILE: configPath });
-  if (profile === E2E_FIXTURES.profiles.migrationAdmin) {
+  if (migrationAdministrationEnabled(profile)) {
     Object.assign(environment, {
       MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED: 'true',
@@ -117,6 +138,10 @@ function serverEnvironment(configPath, profile, secrets) {
     });
   }
   return environment;
+}
+
+function migrationAdministrationEnabled(profile) {
+  return profile === E2E_FIXTURES.profiles.migrationAdmin || profile === E2E_FIXTURES.profiles.migrationLimited;
 }
 
 function createStdioClient(profile, environment) {
@@ -171,12 +196,12 @@ function createStdioClient(profile, environment) {
   child.once('error', rejectPending);
   child.once('exit', rejectPending);
 
-  function nextLine() {
+  function nextLine(label) {
     if (queued.length > 0) return Promise.resolve(queued.shift());
     return new Promise((resolveLine, rejectLine) => {
       const timeout = setTimeout(() => {
         pending = undefined;
-        rejectLine(failure());
+        rejectLine(failure('The MCP stdio response timed out: ' + label + '.'));
       }, responseTimeoutMs);
       pending = { resolve: resolveLine, reject: rejectLine, timeout };
     });
@@ -185,7 +210,7 @@ function createStdioClient(profile, environment) {
   async function request(method, params) {
     if (child.exitCode !== null) throw failure();
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params })}\n`);
-    const line = await nextLine();
+    const line = await nextLine(method === 'tools/call' ? params.name : method);
     try {
       return JSON.parse(line);
     } catch {
@@ -232,7 +257,7 @@ function createStdioClient(profile, environment) {
     },
     async waitForAuditEvents(eventName, expectedCount) {
       if (!auditedEventNames.has(eventName) || !Number.isSafeInteger(expectedCount) || expectedCount < 1) throw failure();
-      const deadline = Date.now() + responseTimeoutMs;
+      const deadline = Date.now() + auditTimeoutMs;
       let events = auditEvents.filter((event) => event.event === eventName);
       while (events.length < expectedCount) {
         if (Date.now() >= deadline) throw failure();
@@ -252,7 +277,7 @@ function createStdioClient(profile, environment) {
         throw failure();
       }
       const expectedIds = new Set(operationIds);
-      const deadline = Date.now() + responseTimeoutMs;
+      const deadline = Date.now() + auditTimeoutMs;
       let events = auditEvents.filter((event) => event.event === eventName && expectedIds.has(event.operationId));
       while (events.length < operationIds.length * 2) {
         if (Date.now() >= deadline) throw failure();
@@ -310,10 +335,28 @@ export class E2eHarness {
     this.#cleanup.defer(() => this.#dropFixtureSchema(schema));
   }
 
+  deferMigrationExecutorCleanup() {
+    this.#cleanup.defer(() => this.#dropFixtureAccount(E2E_FIXTURES.users.migrationExecutor));
+  }
+
   async client(profile) {
     const client = this.#clients.get(profile);
     if (client === undefined) throw failure();
     return client;
+  }
+
+  async connectBootstrap() {
+    return mysql.createConnection(this.#bootstrapOptions());
+  }
+
+  async connectMigrationExecutor(database) {
+    if (!Object.values(E2E_FIXTURES.schemas).includes(database)) throw failure();
+    return mysql.createConnection({
+      ...this.#bootstrapOptions(),
+      database,
+      password: this.#profiles.secrets.MYSQL_E2E_MIGRATION_EXECUTOR_PASSWORD,
+      user: E2E_FIXTURES.users.migrationExecutor,
+    });
   }
 
   async assertTableExists(table) {
@@ -377,6 +420,9 @@ export class E2eHarness {
     await bootstrap.query(`GRANT SELECT, SHOW VIEW ON \`${E2E_FIXTURES.database}\`.* TO '${E2E_FIXTURES.users.reader}'@'%'`);
     await this.#createAccount(bootstrap, E2E_FIXTURES.users.migrationAdmin, this.#profiles.secrets.MYSQL_E2E_MIGRATION_ADMIN_PASSWORD);
     await bootstrap.query(`GRANT ALL PRIVILEGES ON *.* TO '${E2E_FIXTURES.users.migrationAdmin}'@'%' WITH GRANT OPTION`);
+    await this.#createAccount(bootstrap, E2E_FIXTURES.users.migrationLimited, this.#profiles.secrets.MYSQL_E2E_MIGRATION_LIMITED_PASSWORD);
+    await bootstrap.query(`GRANT SELECT ON \`${E2E_FIXTURES.database}\`.* TO '${E2E_FIXTURES.users.migrationLimited}'@'%'`);
+    await bootstrap.query(`GRANT SELECT ON mysql.user TO '${E2E_FIXTURES.users.migrationLimited}'@'%'`);
 
     const directory = await mkdtemp(join(tmpdir(), 'mysql-mcp-e2e-'));
     this.#cleanup.defer(() => rm(directory, { recursive: true, force: true }));
@@ -427,6 +473,16 @@ export class E2eHarness {
     }
   }
 
+  async #dropFixtureAccount(user) {
+    if (user !== E2E_FIXTURES.users.migrationExecutor) throw failure();
+    const connection = await mysql.createConnection(this.#bootstrapOptions());
+    try {
+      await connection.query(`DROP USER IF EXISTS '${user}'@'%'`);
+    } finally {
+      await connection.end().catch(() => undefined);
+    }
+  }
+
   async #createAccount(connection, user, password) {
     await connection.query(`CREATE USER '${user}'@'%' IDENTIFIED BY ?`, [password]);
     this.#cleanup.defer(() => connection.query(`DROP USER IF EXISTS '${user}'@'%'`));
@@ -435,7 +491,7 @@ export class E2eHarness {
   #assertTools(profile, tools) {
     if (!tools.includes('list_accessible_schemas')) throw failure();
     const migrationEnabled = migrationToolNames.every((name) => tools.includes(name));
-    if (profile === E2E_FIXTURES.profiles.migrationAdmin ? !migrationEnabled : migrationEnabled) throw failure();
+    if (migrationAdministrationEnabled(profile) !== migrationEnabled) throw failure();
   }
 }
 
@@ -447,8 +503,8 @@ export async function runE2eSuite(runtime, scenario = async () => undefined) {
     await harness.start();
     await harness.assertTableAbsent(harness.fixtures.tables.records);
     scenarioResult = await scenario(harness);
-  } catch {
-    failureResult = failure();
+  } catch (error) {
+    failureResult = error instanceof SanitizedE2eError ? error : failure();
   }
   try {
     await harness.close();

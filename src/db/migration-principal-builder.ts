@@ -1,13 +1,11 @@
-import type { ExecuteValues } from 'mysql2';
-
 import { normalizeCreateMigrationPrincipalInput, type CreateMigrationPrincipalInput } from '../tools/create-migration-principal-input.js';
 
 export interface BuiltCreateMigrationPrincipalStatement {
   readonly sql: string;
-  readonly values: ExecuteValues;
+  readonly values: readonly [string];
 }
 
-/** Produces the only supported CREATE USER form. The secret remains a prepared value, never SQL text. */
+/** Keeps the secret separate from the CREATE USER template until the connection formats the command. */
 export function buildCreateMigrationPrincipalStatement(
   input: CreateMigrationPrincipalInput,
   password: string,
@@ -16,6 +14,6 @@ export function buildCreateMigrationPrincipalStatement(
   if (typeof password !== 'string' || password.length === 0) throw new Error('A non-empty principal password is required.');
   return Object.freeze({
     sql: `CREATE USER '${normalized.user}'@'${normalized.host}' IDENTIFIED BY ?`,
-    values: [password],
+    values: Object.freeze([password] as const),
   });
 }
