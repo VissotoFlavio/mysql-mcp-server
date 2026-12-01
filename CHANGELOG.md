@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#233 — task: cover connectivity and read-only MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/233): runs profile-based discovery, description, relationship, bounded query and EXPLAIN coverage through real MCP stdio against disposable relational fixtures, including rejected query shapes and sanitized database errors.
+
 - [#232 — task: build real MCP stdio E2E harness with ephemeral profiles](https://github.com/VissotoFlavio/mysql-mcp-server/issues/232): adds a reusable built-server harness that provisions isolated reader, writer/DDL and migration-administration profiles with synthetic secrets, drives each profile through MCP stdio, provides deterministic fixtures and cleanup registration, and redacts failure diagnostics.
 
 - [#231 — task: provision disposable MySQL runtime for local E2E development](https://github.com/VissotoFlavio/mysql-mcp-server/issues/231): adds a Docker Compose MySQL 8.4 runtime and an explicit local lifecycle check that generates ephemeral credentials, verifies an isolated anchor connection, and removes containers, networks and volumes.
