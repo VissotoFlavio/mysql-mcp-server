@@ -30,6 +30,11 @@ test('creates an MCP stdio server and retains ownership of the database pool lif
   await application.server.connect(transport);
   await application.close();
   assert.equal(poolClosed, true);
+  assert.deepEqual(application.migrationAdministration.enabled, {
+    create_migration_principal: false,
+    grant_migration_privileges: false,
+    create_append_only_trigger: false,
+  });
 });
 
 test('closes the MySQL pool once when the stdio input ends', { timeout: 2_000 }, async () => {
@@ -119,5 +124,15 @@ test('advertises structured write tools even when legacy capability variables ar
   ]) {
     assert.equal(names.has(name), true, `${name} should be advertised`);
   }
+  for (const name of ['create_migration_principal', 'grant_migration_privileges', 'create_append_only_trigger']) {
+    assert.equal(names.has(name), false, `${name} must remain unavailable until its task registers it`);
+  }
   await application.close();
+});
+
+test('rejects malformed migration-administration configuration before constructing the database pool', () => {
+  assert.throws(
+    () => createMcpApplication({ environment: validEnvironment({ MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED: 'true' }) }),
+    /migration-administration configuration is invalid/u,
+  );
 });

@@ -63,9 +63,30 @@ Existing automation can continue to provide direct environment configuration. If
 
 There are no `MYSQL_DML_ENABLED`, `MYSQL_DDL_ENABLED`, destructive-operation flags, schema allowlists, or metadata-completeness attestations. Legacy variables are ignored for compatibility and should be removed from launch configuration.
 
+## Future migration-administration capabilities
+
+The package contains a disabled-by-default foundation for bounded migration-administration tools. This release registers no principal, grant, or trigger MCP tool, and setting these values alone cannot change a database. Future tools will each require their own explicit opt-in:
+
+| Variable                                                   | Default | Purpose                                                                                                                |
+| ---------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED`           | `false` | Enables only the future bounded migration-principal creation capability.                                               |
+| `MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED`           | `false` | Enables only the future bounded scoped-grant capability.                                                               |
+| `MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED` | `false` | Enables only the future bounded append-only trigger capability.                                                        |
+| `MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES`              | —       | Strict JSON map of allowed named principal-password environment references. Required if principal creation is enabled. |
+
+`MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES` never contains a secret value. For example, the following local-only value declares one reference without exposing its password:
+
+```text
+MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES={"migration_executor":{"passwordEnv":"MYSQL_MIGRATION_EXECUTOR_PASSWORD"}}
+```
+
+The matching password variable is resolved only by the server's internal executor. It must never be passed through an MCP request or written to tool output, logs, audit records, repository files, issues or pull requests. Unknown, malformed and unavailable references fail without disclosing secret material.
+
+Future migration-administration requests will require a deterministic confirmation bound to the operation and exact target, fresh target metadata preflight, and redacted audit output. Those audit records contain hashes and target kind only; they never contain passwords, SQL text, trigger bodies or raw driver messages.
+
 ## Authorization
 
-The MCP server does not grant, elevate, or switch MySQL permissions. Grant only the MySQL privileges appropriate for the account and target schemas. Structured tools still validate identifiers, input bounds, target shape, and relevant metadata; they do not expose arbitrary SQL or dynamic connection settings.
+Current MCP tools do not grant, elevate, or switch MySQL permissions. Grant only the MySQL privileges appropriate for the account and target schemas. The future migration-administration family will require a separately configured administrative connection with only the approved MySQL privileges. Structured tools still validate identifiers, input bounds, target shape, and relevant metadata; they do not expose arbitrary SQL or dynamic connection settings.
 
 `DROP`, `TRUNCATE`, and other irreversible operations execute directly from their structured input. They remain audited, never retry automatically after uncertain outcomes, and should be followed by read-only verification.
 
