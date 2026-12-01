@@ -89,9 +89,15 @@ async function runLocalE2eSuite() {
   await runE2eSuite({
     database: environment.MYSQL_E2E_ANCHOR_DATABASE,
     host: '127.0.0.1',
-    password: environment.MYSQL_E2E_RUNNER_PASSWORD,
     port,
-    user: environment.MYSQL_E2E_RUNNER_USER,
+    bootstrap: {
+      password: environment.MYSQL_E2E_ROOT_PASSWORD,
+      user: 'root',
+    },
+    writer: {
+      password: environment.MYSQL_E2E_RUNNER_PASSWORD,
+      user: environment.MYSQL_E2E_RUNNER_USER,
+    },
   });
 }
 

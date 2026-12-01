@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#232 — task: build real MCP stdio E2E harness with ephemeral profiles](https://github.com/VissotoFlavio/mysql-mcp-server/issues/232): adds a reusable built-server harness that provisions isolated reader, writer/DDL and migration-administration profiles with synthetic secrets, drives each profile through MCP stdio, provides deterministic fixtures and cleanup registration, and redacts failure diagnostics.
+
 - [#231 — task: provision disposable MySQL runtime for local E2E development](https://github.com/VissotoFlavio/mysql-mcp-server/issues/231): adds a Docker Compose MySQL 8.4 runtime and an explicit local lifecycle check that generates ephemeral credentials, verifies an isolated anchor connection, and removes containers, networks and volumes.
 
 - [#224 — task: add declarative migration triggers](https://github.com/VissotoFlavio/mysql-mcp-server/issues/224): registers opt-in `create_append_only_trigger` for all MySQL `BEFORE`/`AFTER` and `INSERT`/`UPDATE`/`DELETE` combinations. Callers declare source, destination and mappings; the MCP builds only a canonical row-level `INSERT` body with exact metadata preflight, target-bound confirmation, redacted audit and safe outcomes.
