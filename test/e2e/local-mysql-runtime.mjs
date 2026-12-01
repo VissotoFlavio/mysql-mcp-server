@@ -5,9 +5,10 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { runE2eSuite } from './run.mjs';
+import { runE2ePhase, runE2eSuite } from './run.mjs';
 import { runDestructiveCleanupFailureScenario, runDestructiveDdlScenarios } from './destructive-ddl-scenarios.mjs';
 import { runDmlScenarios } from './dml-scenarios.mjs';
+import { runMigrationAdministrationScenarios } from './migration-administration-scenarios.mjs';
 import { runReadOnlyScenarios } from './read-only-scenarios.mjs';
 import { runStructuralDdlScenarios } from './structural-ddl-scenarios.mjs';
 
@@ -104,12 +105,13 @@ async function runLocalE2eSuite() {
     },
   };
 
-  await runDestructiveCleanupFailureScenario(runtime);
+  await runE2ePhase('destructive DDL cleanup', () => runDestructiveCleanupFailureScenario(runtime));
   await runE2eSuite(runtime, async (harness) => {
-    await runReadOnlyScenarios(harness);
-    await runDmlScenarios(harness);
-    await runStructuralDdlScenarios(harness);
-    await runDestructiveDdlScenarios(harness);
+    await runE2ePhase('read-only', () => runReadOnlyScenarios(harness));
+    await runE2ePhase('DML', () => runDmlScenarios(harness));
+    await runE2ePhase('structural DDL', () => runStructuralDdlScenarios(harness));
+    await runE2ePhase('destructive DDL', () => runDestructiveDdlScenarios(harness));
+    await runE2ePhase('migration administration', () => runMigrationAdministrationScenarios(harness));
   });
 }
 

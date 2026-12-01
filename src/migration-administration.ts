@@ -322,7 +322,18 @@ export function toSafeMigrationAdministrationOutcome(error: unknown, submitted: 
   if (isInstance(error, MigrationAdministrationConflictError)) return OUTCOMES.conflict;
   if (isInstance(error, MigrationAdministrationDriverError)) {
     const code = (error as MigrationAdministrationDriverError).driverCode;
-    if (['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR', '1044', '1045', '1142'].includes(code ?? ''))
+    if (
+      [
+        'ER_ACCESS_DENIED_ERROR',
+        'ER_DBACCESS_DENIED_ERROR',
+        'ER_TABLEACCESS_DENIED_ERROR',
+        'ER_SPECIFIC_ACCESS_DENIED_ERROR',
+        '1044',
+        '1045',
+        '1142',
+        '1227',
+      ].includes(code ?? '')
+    )
       return OUTCOMES.permission;
     if (['ER_CANNOT_USER', '1396'].includes(code ?? '')) return OUTCOMES.conflict;
   }

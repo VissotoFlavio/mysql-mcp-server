@@ -67,6 +67,11 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
       createPool: () =>
         ({
           async query(query: { sql: string }, values?: unknown) {
+            if (query.sql.startsWith('CREATE TRIGGER ')) {
+              executeCalls += 1;
+              executeOptions = query;
+              return options.execute === undefined ? [{ affectedRows: 0, warningStatus: 0 }, []] : await options.execute();
+            }
             if (query.sql === 'SELECT CURRENT_USER() AS effectivePrincipal') return [[{ effectivePrincipal: 'migration_admin@localhost' }], []];
             if (query.sql.includes('FROM information_schema.TABLES')) {
               assert(Array.isArray(values));
@@ -98,11 +103,6 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
               assert.fail('unexpected column preflight target');
             }
             assert.fail(`unexpected query ${query.sql}`);
-          },
-          async execute(receivedOptions: unknown) {
-            executeCalls += 1;
-            executeOptions = receivedOptions;
-            return (options.execute === undefined ? [{ affectedRows: 0, warningStatus: 0 }, []] : await options.execute()) as never;
           },
           async end() {},
         }) as never,

@@ -708,20 +708,25 @@ test('creates opaque executable statements only from builder input', async () =>
 test('creates migration principals only through an opaque canonical capability', async () => {
   let executeCalls = 0;
   let receivedOptions: unknown;
-  let receivedValues: unknown;
+  let releases = 0;
+  let sqlMode = '';
   const layer = createConnectionLayer({
     environment: validEnvironment(),
     driver: {
       createPool() {
         return {
-          async query() {
-            return [[]];
-          },
-          async execute(options: unknown, values: unknown) {
-            executeCalls += 1;
-            receivedOptions = options;
-            receivedValues = values;
-            return [{ affectedRows: 0, warningStatus: 0 }, []];
+          async getConnection() {
+            return {
+              async query(options: { sql: string }) {
+                if (options.sql.startsWith('SELECT @@SESSION.sql_mode')) return [[{ sqlMode, characterSet: 'utf8mb4' }], []];
+                executeCalls += 1;
+                receivedOptions = options;
+                return [{ affectedRows: 0, warningStatus: 0 }, []];
+              },
+              release() {
+                releases += 1;
+              },
+            };
           },
           async end() {},
         } as never;
@@ -735,15 +740,20 @@ test('creates migration principals only through an opaque canonical capability',
       credentialReference: 'migration_executor',
       confirmation: 'confirm:create_migration_principal:{"kind":"principal","principal":"migration_executor@%"}',
     },
-    'synthetic-migration-password',
+    "synthetic\\'password",
   );
 
   const result = await layer.migrationAdministration.executeCreateMigrationPrincipal(statement);
 
   assert.deepEqual(result, { warningStatus: 0 });
   assert.equal(executeCalls, 1);
-  assert.deepEqual(receivedOptions, { sql: "CREATE USER 'migration_executor'@'%' IDENTIFIED BY ?", timeout: 30_000 });
-  assert.deepEqual(receivedValues, ['synthetic-migration-password']);
+  assert.deepEqual(receivedOptions, {
+    sql: "CREATE USER 'migration_executor'@'%' IDENTIFIED BY 'synthetic\\\\\\'password'",
+    timeout: 30_000,
+  });
+  sqlMode = 'STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES';
+  assert.deepEqual(await layer.migrationAdministration.executeCreateMigrationPrincipal(statement), { warningStatus: 0 });
+  assert.deepEqual(receivedOptions, { sql: "CREATE USER 'migration_executor'@'%' IDENTIFIED BY 'synthetic\\''password'", timeout: 30_000 });
 
   for (const forged of [{ sql: "CREATE USER 'other'@'%' IDENTIFIED BY ?" }, new Proxy(statement, {})]) {
     await assert.rejects(
@@ -751,7 +761,8 @@ test('creates migration principals only through an opaque canonical capability',
       (error: unknown) => error instanceof MigrationAdministrationInputError,
     );
   }
-  assert.equal(executeCalls, 1);
+  assert.equal(executeCalls, 2);
+  assert.equal(releases, 2);
   await layer.close();
 });
 
@@ -808,10 +819,7 @@ test('creates migration triggers only through an opaque canonical capability', a
     driver: {
       createPool() {
         return {
-          async query() {
-            return [[]];
-          },
-          async execute(options: unknown) {
+          async query(options: unknown) {
             executeCalls += 1;
             receivedOptions = options;
             return [{ affectedRows: 0, warningStatus: 0 }, []];
