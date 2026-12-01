@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.21.0 - 2026-11-30
+
+- [#216 — task: add cross-platform local MCP profiles](https://github.com/VissotoFlavio/mysql-mcp-server/issues/216): adds a per-user, strict local profile file, an interactive `init-config` wizard, explicit connectivity verification and safe profile removal. Complete direct environment configuration remains supported for automation; profile configuration never changes database users, grants, schema, or data.
+
 ## 0.20.0 - 2026-11-30
 
 - [#211 — story: remove MCP usage gates from structured write capabilities](https://github.com/VissotoFlavio/mysql-mcp-server/issues/211): makes structured DML and DDL tools available without local capability flags, confirmation tokens, metadata-completeness attestations, or drop-schema allowlists. MySQL privileges, bounded structured input, metadata validation, auditing, and no-automatic-retry behavior remain in effect.

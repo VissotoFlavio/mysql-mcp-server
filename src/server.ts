@@ -11,6 +11,7 @@ import { type Environment, type ReadFile } from './config.js';
 import type { DdlAuditWriter } from './db/ddl-audit.js';
 import type { DmlAuditWriter } from './db/dml-audit.js';
 import { createConnectionLayer, type ConnectionLayerBundle, type PoolFactory } from './db/pool.js';
+import { resolveProfileEnvironment } from './local-profiles.js';
 import { registerAlterTableAddColumnTool } from './tools/alter-table-add-column.js';
 import { registerAlterTableAddForeignKeyTool } from './tools/alter-table-add-foreign-key.js';
 import { registerAlterTableDropColumnTool } from './tools/alter-table-drop-column.js';
@@ -58,6 +59,11 @@ export interface McpApplication {
   readonly mysql: ConnectionLayerBundle;
   readonly server: McpServer;
   close(): Promise<void>;
+}
+
+export interface StartMcpServerOptions {
+  readonly environment?: Environment;
+  readonly profile?: string;
 }
 
 /** @internal Closes the database pool when the stdio client disconnects. */
@@ -122,8 +128,8 @@ function writeStartupError(error: unknown): void {
   process.stderr.write(`Unable to start MySQL MCP server: ${message}\n`);
 }
 
-export async function startMcpServer(): Promise<void> {
-  const application = createMcpApplication();
+export async function startMcpServer(options: StartMcpServerOptions = {}): Promise<void> {
+  const application = createMcpApplication({ environment: resolveProfileEnvironment(options) });
   const transport = new StdioServerTransport();
   const { close } = bindTransportLifecycle(application, transport);
 
@@ -149,8 +155,10 @@ function isEntrypoint(): boolean {
 }
 
 if (isEntrypoint()) {
-  void startMcpServer().catch((error: unknown) => {
-    writeStartupError(error);
-    process.exitCode = 1;
-  });
+  void import('./cli.js')
+    .then(({ runCli }) => runCli())
+    .catch((error: unknown) => {
+      writeStartupError(error);
+      process.exitCode = 1;
+    });
 }
