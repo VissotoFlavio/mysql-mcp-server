@@ -53,3 +53,7 @@ npm test
 ```
 
 Integration tests require separate explicit environment guards and a disposable authorized target. Those test guards are not runtime capability settings.
+
+### Local E2E runtime
+
+With Docker Desktop running, `npm run test:e2e:runtime` starts a local, disposable MySQL 8.4 service, verifies its isolated connection, and removes its containers, network and volumes. It never reads local MCP profiles or external database configuration. The full MCP end-to-end journey will be layered onto this runtime separately.
