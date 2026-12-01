@@ -7,7 +7,7 @@ This example uses placeholders only. Do not copy real hostnames, passwords, sche
 3. For DDL, call the matching structured tool directly. `drop_view` accepts `{ schema, view, reason }`; `drop_table` and `truncate_table` accept `{ schema, table, reason }`; `alter_table_drop_column` accepts `{ schema, table, column, reason }`; and `drop_schema` accepts `{ schema, reason }`.
 4. Inspect the target after the operation. If the outcome is unknown, verify state before considering a new request; the server never retries a mutation automatically.
 
-All tools validate bounded input and construct canonical SQL internally. Arbitrary SQL, connection switching, credential changes, user management, grants, `IF EXISTS`, cascades, and multiple-target destructive statements are not part of this MCP surface.
+All currently registered tools validate bounded input and construct canonical SQL internally. Arbitrary SQL, connection switching, credential changes, user management, grants, `IF EXISTS`, cascades, and multiple-target destructive statements are not part of this MCP surface. A disabled foundation exists for future bounded migration-administration tools, but it exposes no principal, grant or trigger operation yet.
 
 MySQL privileges remain the authorization boundary for every mutation.
 

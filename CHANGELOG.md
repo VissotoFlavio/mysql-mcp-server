@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#221 — task: establish migration-administration security and audit foundation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/221): adds disabled-by-default, independent migration-administration capability configuration, strict server-resolved password references, deterministic target-bound confirmation and redacted audit/outcome contracts. No principal, grant or trigger tool is registered by this task.
+
 ## 0.21.0 - 2026-11-30
 
 - [#216 — task: add cross-platform local MCP profiles](https://github.com/VissotoFlavio/mysql-mcp-server/issues/216): adds a per-user, strict local profile file, an interactive `init-config` wizard, explicit connectivity verification and safe profile removal. Complete direct environment configuration remains supported for automation; profile configuration never changes database users, grants, schema, or data.

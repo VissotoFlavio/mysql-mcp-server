@@ -12,6 +12,7 @@ import type { DdlAuditWriter } from './db/ddl-audit.js';
 import type { DmlAuditWriter } from './db/dml-audit.js';
 import { createConnectionLayer, type ConnectionLayerBundle, type PoolFactory } from './db/pool.js';
 import { resolveProfileEnvironment } from './local-profiles.js';
+import { loadMigrationAdministrationConfig, type MigrationAdministrationConfig } from './migration-administration.js';
 import { registerAlterTableAddColumnTool } from './tools/alter-table-add-column.js';
 import { registerAlterTableAddForeignKeyTool } from './tools/alter-table-add-foreign-key.js';
 import { registerAlterTableDropColumnTool } from './tools/alter-table-drop-column.js';
@@ -57,6 +58,7 @@ export interface McpApplicationOptions {
 
 export interface McpApplication {
   readonly mysql: ConnectionLayerBundle;
+  readonly migrationAdministration: MigrationAdministrationConfig;
   readonly server: McpServer;
   close(): Promise<void>;
 }
@@ -82,7 +84,9 @@ export function bindTransportLifecycle(application: McpApplication, transport: S
 }
 
 export function createMcpApplication(options: McpApplicationOptions = {}): McpApplication {
-  const mysql = createConnectionLayer(options);
+  const environment = options.environment ?? process.env;
+  const migrationAdministration = loadMigrationAdministrationConfig(environment);
+  const mysql = createConnectionLayer({ ...options, environment });
   const server = new McpServer(SERVER_INFO);
   registerDiscoveryTools(server, mysql);
   registerDescribeTableTool(server, mysql);
@@ -112,6 +116,7 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
 
   return Object.freeze({
     mysql,
+    migrationAdministration,
     server,
     async close(): Promise<void> {
       try {

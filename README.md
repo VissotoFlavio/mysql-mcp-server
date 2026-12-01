@@ -6,9 +6,11 @@ An MCP server for bounded, structured MySQL discovery, DML, and DDL. It creates 
 
 ## Runtime behavior
 
-All structured tools are advertised at startup. There are no local DML/DDL opt-ins, destructive-operation flags, metadata-completeness attestations, confirmation tokens, or schema allowlists.
+All current structured DML and DDL tools are advertised at startup. There are no local DML/DDL opt-ins, destructive-operation flags, metadata-completeness attestations, confirmation tokens, or schema allowlists for those existing tools.
 
-MySQL is the authorization boundary. The configured account must have the appropriate privileges; the server never grants, elevates, or changes those permissions. It continues to validate identifiers, bound input and output, validate relevant metadata, audit mutations, and avoid automatic retry after an uncertain write.
+MySQL is the authorization boundary. The configured account must have the appropriate privileges; the existing MCP surface never grants, elevates, or changes those permissions. It continues to validate identifiers, bound input and output, validate relevant metadata, audit mutations, and avoid automatic retry after an uncertain write.
+
+The package also defines a disabled-by-default foundation for future migration-administration tools. It registers no principal, grant, or trigger tool yet; its separate opt-ins, secret references, confirmation and audit contracts are documented in [configuration](docs/configuration.md).
 
 For example:
 
