@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#234 — task: cover schema and structural DDL MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/234): exercises isolated schema creation, tables, views, indexes, column evolution, table rename and foreign-key lifecycle through real MCP stdio against disposable MySQL fixtures, with metadata verification and sanitized audit/error coverage.
+
 - [#230 — task: cover DML MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/230): exercises insert, bounded update/delete previews and writes, zero-match handling, bounded read verification, rejected input, redacted audit events and no-automatic-retry outcomes through real MCP stdio against disposable MySQL fixtures.
 
 - [#233 — task: cover connectivity and read-only MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/233): runs profile-based discovery, description, relationship, bounded query and EXPLAIN coverage through real MCP stdio against disposable relational fixtures, including rejected query shapes and sanitized database errors.

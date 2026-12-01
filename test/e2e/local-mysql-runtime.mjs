@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { runE2eSuite } from './run.mjs';
 import { runDmlScenarios } from './dml-scenarios.mjs';
 import { runReadOnlyScenarios } from './read-only-scenarios.mjs';
+import { runStructuralDdlScenarios } from './structural-ddl-scenarios.mjs';
 
 const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const composeFile = resolve(repositoryRoot, 'test', 'e2e', 'compose.yaml');
@@ -105,6 +106,7 @@ async function runLocalE2eSuite() {
     async (harness) => {
       await runReadOnlyScenarios(harness);
       await runDmlScenarios(harness);
+      await runStructuralDdlScenarios(harness);
     },
   );
 }

@@ -96,5 +96,10 @@ export async function runDmlScenarios(harness) {
   if ((await rowCount(reader, target.table, 1)) !== 0) throw fail();
 
   rejected(await writer.callTool('update_rows', { ...target, values: {}, filters: [], limit: 1, reason: 'controlled reject' }));
-  auditedOperations(await writer.waitForDmlAuditEvents(8), [inserted.operationId, updated.operationId, noMatch.operationId, deleted.operationId]);
+  auditedOperations(await writer.waitForAuditEvents('dml_attempt', 8), [
+    inserted.operationId,
+    updated.operationId,
+    noMatch.operationId,
+    deleted.operationId,
+  ]);
 }

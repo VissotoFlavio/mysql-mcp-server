@@ -15,14 +15,25 @@ const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const serverEntrypoint = resolve(repositoryRoot, 'dist', 'server.js');
 const responseTimeoutMs = 10_000;
 const shutdownTimeoutMs = 5_000;
-const maximumAuditEventCount = 32;
+const maximumAuditEventCount = 64;
 const maximumAuditLineLength = 8_192;
+const auditedEventNames = new Set(['ddl_attempt', 'dml_attempt']);
 
 export const E2E_FIXTURES = Object.freeze({
   database: 'mcp_e2e_anchor',
   profiles: Object.freeze({ migrationAdmin: 'migration_admin', reader: 'reader', writer: 'writer' }),
+  schemas: Object.freeze({ structural: 'mcp_e2e_structural' }),
   users: Object.freeze({ migrationAdmin: 'mcp_e2e_migration_admin', reader: 'mcp_e2e_reader', writer: 'mcp_e2e_runner' }),
-  tables: Object.freeze({ dml: 'mcp_e2e_mutations', records: 'mcp_e2e_records', relations: 'mcp_e2e_relations' }),
+  tables: Object.freeze({
+    dml: 'mcp_e2e_mutations',
+    relations: 'mcp_e2e_relations',
+    records: 'mcp_e2e_records',
+    structuralBase: 'mcp_e2e_structural_base',
+    structuralChild: 'mcp_e2e_structural_child',
+    structuralFinal: 'mcp_e2e_structural_final',
+    structuralParent: 'mcp_e2e_structural_parent',
+    structuralView: 'mcp_e2e_structural_view',
+  }),
 });
 
 const migrationToolNames = Object.freeze(['create_migration_principal', 'grant_migration_privileges', 'create_append_only_trigger']);
@@ -121,7 +132,7 @@ function createStdioClient(profile, environment) {
       if (line.length > maximumAuditLineLength) continue;
       try {
         const event = JSON.parse(line);
-        if (!object(event) || event.event !== 'dml_attempt') continue;
+        if (!object(event) || !auditedEventNames.has(event.event)) continue;
         auditEvents.push(event);
         if (auditEvents.length > maximumAuditEventCount) auditEvents.shift();
       } catch {
@@ -213,13 +224,16 @@ function createStdioClient(profile, environment) {
     async callTool(name, arguments_) {
       return result(await request('tools/call', { name, arguments: arguments_ }));
     },
-    async waitForDmlAuditEvents(expectedCount) {
+    async waitForAuditEvents(eventName, expectedCount) {
+      if (!auditedEventNames.has(eventName) || !Number.isSafeInteger(expectedCount) || expectedCount < 1) throw failure();
       const deadline = Date.now() + responseTimeoutMs;
-      while (auditEvents.length < expectedCount) {
+      let events = auditEvents.filter((event) => event.event === eventName);
+      while (events.length < expectedCount) {
         if (Date.now() >= deadline) throw failure();
         await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+        events = auditEvents.filter((event) => event.event === eventName);
       }
-      return auditEvents.slice();
+      return events;
     },
     close,
   });
@@ -263,6 +277,11 @@ export class E2eHarness {
 
   deferCleanup(callback) {
     this.#cleanup.defer(callback);
+  }
+
+  deferSchemaCleanup(schema) {
+    if (!Object.values(E2E_FIXTURES.schemas).includes(schema)) throw failure();
+    this.#cleanup.defer(() => this.#dropFixtureSchema(schema));
   }
 
   async client(profile) {
@@ -368,6 +387,15 @@ export class E2eHarness {
     const connection = await mysql.createConnection(this.#bootstrapOptions());
     try {
       await connection.query(`DROP TABLE IF EXISTS \`${table}\``);
+    } finally {
+      await connection.end().catch(() => undefined);
+    }
+  }
+
+  async #dropFixtureSchema(schema) {
+    const connection = await mysql.createConnection(this.#bootstrapOptions());
+    try {
+      await connection.query(`DROP DATABASE IF EXISTS \`${schema}\``);
     } finally {
       await connection.end().catch(() => undefined);
     }
