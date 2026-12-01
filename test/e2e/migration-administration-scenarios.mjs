@@ -122,19 +122,8 @@ export async function runMigrationAdministrationScenarios(harness) {
   };
   harness.deferMigrationExecutorCleanup();
   await runE2ePhase('migration permission denial', async () => {
-    const bootstrap = await harness.connectBootstrap();
-    const adminUser = harness.fixtures.users.migrationAdmin;
-    try {
-      // MySQL also authorizes CREATE USER through INSERT on its system schema.
-      await bootstrap.query(`REVOKE CREATE USER, INSERT ON *.* FROM '${adminUser}'@'%'`);
-      try {
-        assertSafeError(await admin.callTool('create_migration_principal', principalInput), 'MYSQL_MIGRATION_ADMIN_PERMISSION_DENIED', user);
-      } finally {
-        await bootstrap.query(`GRANT CREATE USER, INSERT ON *.* TO '${adminUser}'@'%' WITH GRANT OPTION`);
-      }
-    } finally {
-      await bootstrap.end();
-    }
+    const limited = await harness.client(harness.fixtures.profiles.migrationLimited);
+    assertSafeError(await limited.callTool('create_migration_principal', principalInput), 'MYSQL_MIGRATION_ADMIN_PERMISSION_DENIED', user);
   });
   const principal = await runE2ePhase('create migration principal', async () =>
     operation(await admin.callTool('create_migration_principal', principalInput), 'create_migration_principal'),

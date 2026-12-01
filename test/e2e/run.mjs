@@ -22,11 +22,12 @@ const auditedEventNames = new Set(['ddl_attempt', 'dml_attempt', 'migration_admi
 
 export const E2E_FIXTURES = Object.freeze({
   database: 'mcp_e2e_anchor',
-  profiles: Object.freeze({ migrationAdmin: 'migration_admin', reader: 'reader', writer: 'writer' }),
+  profiles: Object.freeze({ migrationAdmin: 'migration_admin', migrationLimited: 'migration_limited', reader: 'reader', writer: 'writer' }),
   schemas: Object.freeze({ destructive: 'mcp_e2e_destructive', migration: 'mcp_e2e_migration', structural: 'mcp_e2e_structural' }),
   users: Object.freeze({
     migrationAdmin: 'mcp_e2e_migration_admin',
     migrationExecutor: 'mcp_e2e_migration_executor',
+    migrationLimited: 'mcp_e2e_migration_limited',
     reader: 'mcp_e2e_reader',
     writer: 'mcp_e2e_runner',
   }),
@@ -98,6 +99,7 @@ function createProfiles(runtime) {
   const secrets = Object.freeze({
     MYSQL_E2E_MIGRATION_ADMIN_PASSWORD: randomUUID() + 'A1!',
     MYSQL_E2E_MIGRATION_EXECUTOR_PASSWORD: randomUUID() + "A1!\\'",
+    MYSQL_E2E_MIGRATION_LIMITED_PASSWORD: randomUUID() + 'A1!',
     MYSQL_E2E_READER_PASSWORD: randomUUID() + 'A1!',
     MYSQL_E2E_WRITER_PASSWORD: runtime.writer.password,
   });
@@ -111,6 +113,7 @@ function createProfiles(runtime) {
         [E2E_FIXTURES.profiles.reader]: profile(E2E_FIXTURES.users.reader, 'MYSQL_E2E_READER_PASSWORD'),
         [E2E_FIXTURES.profiles.writer]: profile(E2E_FIXTURES.users.writer, 'MYSQL_E2E_WRITER_PASSWORD'),
         [E2E_FIXTURES.profiles.migrationAdmin]: profile(E2E_FIXTURES.users.migrationAdmin, 'MYSQL_E2E_MIGRATION_ADMIN_PASSWORD'),
+        [E2E_FIXTURES.profiles.migrationLimited]: profile(E2E_FIXTURES.users.migrationLimited, 'MYSQL_E2E_MIGRATION_LIMITED_PASSWORD'),
       }),
     }),
     secrets,
@@ -124,7 +127,7 @@ function serverEnvironment(configPath, profile, secrets) {
   }
 
   Object.assign(environment, secrets, { MYSQL_MCP_CONFIG_FILE: configPath });
-  if (profile === E2E_FIXTURES.profiles.migrationAdmin) {
+  if (migrationAdministrationEnabled(profile)) {
     Object.assign(environment, {
       MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED: 'true',
@@ -135,6 +138,10 @@ function serverEnvironment(configPath, profile, secrets) {
     });
   }
   return environment;
+}
+
+function migrationAdministrationEnabled(profile) {
+  return profile === E2E_FIXTURES.profiles.migrationAdmin || profile === E2E_FIXTURES.profiles.migrationLimited;
 }
 
 function createStdioClient(profile, environment) {
@@ -413,6 +420,9 @@ export class E2eHarness {
     await bootstrap.query(`GRANT SELECT, SHOW VIEW ON \`${E2E_FIXTURES.database}\`.* TO '${E2E_FIXTURES.users.reader}'@'%'`);
     await this.#createAccount(bootstrap, E2E_FIXTURES.users.migrationAdmin, this.#profiles.secrets.MYSQL_E2E_MIGRATION_ADMIN_PASSWORD);
     await bootstrap.query(`GRANT ALL PRIVILEGES ON *.* TO '${E2E_FIXTURES.users.migrationAdmin}'@'%' WITH GRANT OPTION`);
+    await this.#createAccount(bootstrap, E2E_FIXTURES.users.migrationLimited, this.#profiles.secrets.MYSQL_E2E_MIGRATION_LIMITED_PASSWORD);
+    await bootstrap.query(`GRANT SELECT ON \`${E2E_FIXTURES.database}\`.* TO '${E2E_FIXTURES.users.migrationLimited}'@'%'`);
+    await bootstrap.query(`GRANT SELECT ON mysql.user TO '${E2E_FIXTURES.users.migrationLimited}'@'%'`);
 
     const directory = await mkdtemp(join(tmpdir(), 'mysql-mcp-e2e-'));
     this.#cleanup.defer(() => rm(directory, { recursive: true, force: true }));
@@ -481,7 +491,7 @@ export class E2eHarness {
   #assertTools(profile, tools) {
     if (!tools.includes('list_accessible_schemas')) throw failure();
     const migrationEnabled = migrationToolNames.every((name) => tools.includes(name));
-    if (profile === E2E_FIXTURES.profiles.migrationAdmin ? !migrationEnabled : migrationEnabled) throw failure();
+    if (migrationAdministrationEnabled(profile) !== migrationEnabled) throw failure();
   }
 }
 
