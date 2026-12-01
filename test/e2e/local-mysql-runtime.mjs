@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { runE2eSuite } from './run.mjs';
+import { runReadOnlyScenarios } from './read-only-scenarios.mjs';
 
 const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const composeFile = resolve(repositoryRoot, 'test', 'e2e', 'compose.yaml');
@@ -86,19 +87,22 @@ async function runLocalE2eSuite() {
 
   const port = resolvePort(docker([...composeArguments, 'port', 'mysql', '3306']));
 
-  await runE2eSuite({
-    database: environment.MYSQL_E2E_ANCHOR_DATABASE,
-    host: '127.0.0.1',
-    port,
-    bootstrap: {
-      password: environment.MYSQL_E2E_ROOT_PASSWORD,
-      user: 'root',
+  await runE2eSuite(
+    {
+      database: environment.MYSQL_E2E_ANCHOR_DATABASE,
+      host: '127.0.0.1',
+      port,
+      bootstrap: {
+        password: environment.MYSQL_E2E_ROOT_PASSWORD,
+        user: 'root',
+      },
+      writer: {
+        password: environment.MYSQL_E2E_RUNNER_PASSWORD,
+        user: environment.MYSQL_E2E_RUNNER_USER,
+      },
     },
-    writer: {
-      password: environment.MYSQL_E2E_RUNNER_PASSWORD,
-      user: environment.MYSQL_E2E_RUNNER_USER,
-    },
-  });
+    runReadOnlyScenarios,
+  );
 }
 
 try {
