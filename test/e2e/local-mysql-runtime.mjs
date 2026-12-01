@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { runE2eSuite } from './run.mjs';
+import { runDmlScenarios } from './dml-scenarios.mjs';
 import { runReadOnlyScenarios } from './read-only-scenarios.mjs';
 
 const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -101,7 +102,10 @@ async function runLocalE2eSuite() {
         user: environment.MYSQL_E2E_RUNNER_USER,
       },
     },
-    runReadOnlyScenarios,
+    async (harness) => {
+      await runReadOnlyScenarios(harness);
+      await runDmlScenarios(harness);
+    },
   );
 }
 

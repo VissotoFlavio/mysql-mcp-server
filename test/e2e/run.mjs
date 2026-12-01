@@ -15,12 +15,14 @@ const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const serverEntrypoint = resolve(repositoryRoot, 'dist', 'server.js');
 const responseTimeoutMs = 10_000;
 const shutdownTimeoutMs = 5_000;
+const maximumAuditEventCount = 32;
+const maximumAuditLineLength = 8_192;
 
 export const E2E_FIXTURES = Object.freeze({
   database: 'mcp_e2e_anchor',
   profiles: Object.freeze({ migrationAdmin: 'migration_admin', reader: 'reader', writer: 'writer' }),
   users: Object.freeze({ migrationAdmin: 'mcp_e2e_migration_admin', reader: 'mcp_e2e_reader', writer: 'mcp_e2e_runner' }),
-  tables: Object.freeze({ records: 'mcp_e2e_records', relations: 'mcp_e2e_relations' }),
+  tables: Object.freeze({ dml: 'mcp_e2e_mutations', records: 'mcp_e2e_records', relations: 'mcp_e2e_relations' }),
 });
 
 const migrationToolNames = Object.freeze(['create_migration_principal', 'grant_migration_privileges', 'create_append_only_trigger']);
@@ -107,7 +109,26 @@ function createStdioClient(profile, environment) {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
-  child.stderr.resume();
+  const auditEvents = [];
+  let stderrRemainder = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => {
+    const lines = (stderrRemainder + chunk).split(/\r?\n/u);
+    stderrRemainder = lines.pop() ?? '';
+    if (stderrRemainder.length > maximumAuditLineLength) stderrRemainder = '';
+
+    for (const line of lines) {
+      if (line.length > maximumAuditLineLength) continue;
+      try {
+        const event = JSON.parse(line);
+        if (!object(event) || event.event !== 'dml_attempt') continue;
+        auditEvents.push(event);
+        if (auditEvents.length > maximumAuditEventCount) auditEvents.shift();
+      } catch {
+        // Audit collection is intentionally best effort and never prints child stderr.
+      }
+    }
+  });
   const readline = createInterface({ input: child.stdout });
   const queued = [];
   let pending;
@@ -192,6 +213,14 @@ function createStdioClient(profile, environment) {
     async callTool(name, arguments_) {
       return result(await request('tools/call', { name, arguments: arguments_ }));
     },
+    async waitForDmlAuditEvents(expectedCount) {
+      const deadline = Date.now() + responseTimeoutMs;
+      while (auditEvents.length < expectedCount) {
+        if (Date.now() >= deadline) throw failure();
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
+      }
+      return auditEvents.slice();
+    },
     close,
   });
 }
@@ -263,6 +292,18 @@ export class E2eHarness {
       this.#cleanup.defer(() => this.#dropFixtureTable(E2E_FIXTURES.tables.relations));
       await connection.execute(`INSERT INTO \`${E2E_FIXTURES.tables.records}\` (record_id, label) VALUES (?, ?), (?, ?)`, [1, 'alpha', 2, 'beta']);
       await connection.execute(`INSERT INTO \`${E2E_FIXTURES.tables.relations}\` (relation_id, record_id) VALUES (?, ?)`, [1, 1]);
+    } finally {
+      await connection.end().catch(() => undefined);
+    }
+  }
+
+  async prepareDmlFixture() {
+    const connection = await mysql.createConnection(this.#bootstrapOptions());
+    try {
+      await connection.query(
+        `CREATE TABLE \`${E2E_FIXTURES.tables.dml}\` (record_id INT NOT NULL, label VARCHAR(32) NOT NULL, PRIMARY KEY (record_id)) ENGINE=InnoDB`,
+      );
+      this.#cleanup.defer(() => this.#dropFixtureTable(E2E_FIXTURES.tables.dml));
     } finally {
       await connection.end().catch(() => undefined);
     }
