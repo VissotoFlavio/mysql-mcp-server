@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#231 — task: provision disposable MySQL runtime for local E2E development](https://github.com/VissotoFlavio/mysql-mcp-server/issues/231): adds a Docker Compose MySQL 8.4 runtime and an explicit local lifecycle check that generates ephemeral credentials, verifies an isolated anchor connection, and removes containers, networks and volumes.
+
 - [#224 — task: add declarative migration triggers](https://github.com/VissotoFlavio/mysql-mcp-server/issues/224): registers opt-in `create_append_only_trigger` for all MySQL `BEFORE`/`AFTER` and `INSERT`/`UPDATE`/`DELETE` combinations. Callers declare source, destination and mappings; the MCP builds only a canonical row-level `INSERT` body with exact metadata preflight, target-bound confirmation, redacted audit and safe outcomes.
 
 - [#223 — task: add structured migration grants](https://github.com/VissotoFlavio/mysql-mcp-server/issues/223): registers opt-in `grant_migration_privileges` for one existing account and one existing schema/table target. The tool accepts structurally valid privilege names without a business allowlist, while retaining canonical SQL, preflight, target-bound confirmation, redacted audit and safe outcomes.
