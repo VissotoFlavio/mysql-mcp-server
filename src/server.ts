@@ -23,6 +23,7 @@ import { registerAlterTableDropColumnTool } from './tools/alter-table-drop-colum
 import { registerAlterTableDropForeignKeyTool } from './tools/alter-table-drop-foreign-key.js';
 import { registerAlterTableModifyColumnTool } from './tools/alter-table-modify-column.js';
 import { registerAlterTableRenameColumnTool } from './tools/alter-table-rename-column.js';
+import { registerCreateAppendOnlyTriggerTool } from './tools/create-append-only-trigger.js';
 import { registerCreateIndexTool } from './tools/create-index.js';
 import { registerCreateMigrationPrincipalTool } from './tools/create-migration-principal.js';
 import { registerCreateSchemaTool } from './tools/create-schema.js';
@@ -112,6 +113,13 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   }
   if (migrationAdministration.enabled.grant_migration_privileges) {
     registerGrantMigrationPrivilegesTool(server, mysql, {
+      configuration: migrationAdministration,
+      environment,
+      auditWriter: options.migrationAdministrationAuditWriter,
+    });
+  }
+  if (migrationAdministration.enabled.create_append_only_trigger) {
+    registerCreateAppendOnlyTriggerTool(server, mysql, {
       configuration: migrationAdministration,
       environment,
       auditWriter: options.migrationAdministrationAuditWriter,

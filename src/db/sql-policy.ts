@@ -649,6 +649,38 @@ export function assertCreateMigrationPrincipalSql(sql: string): void {
     throw new MigrationAdministrationPolicyError();
 }
 
+/** Defense in depth for one internally minted declarative row-level CREATE TRIGGER statement. */
+export function assertCreateAppendOnlyTriggerSql(sql: string): void {
+  const identifier = '`[A-Za-z_][A-Za-z0-9_$]{0,63}`';
+  const sourceReference = '(?:OLD|NEW)\\.' + identifier;
+  if (
+    typeof sql !== 'string' ||
+    !new RegExp(
+      '^CREATE TRIGGER ' +
+        identifier +
+        ' (?:BEFORE|AFTER) (?:INSERT|UPDATE|DELETE) ON ' +
+        identifier +
+        '\\.' +
+        identifier +
+        ' FOR EACH ROW INSERT INTO ' +
+        identifier +
+        '\\.' +
+        identifier +
+        ' \\(' +
+        identifier +
+        '(?:, ' +
+        identifier +
+        ')*\\) VALUES \\(' +
+        sourceReference +
+        '(?:, ' +
+        sourceReference +
+        ')*\\)$',
+      'u',
+    ).test(sql)
+  )
+    throw new MigrationAdministrationPolicyError();
+}
+
 /** Defense in depth for one internally minted, schema- or table-scoped GRANT statement. */
 export function assertGrantMigrationPrivilegesSql(sql: string): void {
   const privilege = '[A-Z][A-Z_]*(?: [A-Z][A-Z_]*)*';

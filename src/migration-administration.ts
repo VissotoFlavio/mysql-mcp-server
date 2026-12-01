@@ -21,7 +21,17 @@ export type MigrationAdministrationTarget =
       table?: string;
       privileges: string;
     }>
-  | Readonly<{ kind: 'trigger'; schema: string; table: string; trigger: string }>;
+  | Readonly<{
+      kind: 'trigger';
+      schema: string;
+      table: string;
+      trigger: string;
+      timing: string;
+      event: string;
+      destinationSchema: string;
+      destinationTable: string;
+      mappings: string;
+    }>;
 
 export interface MigrationPrincipalCredentialReference {
   readonly passwordEnv: string;
@@ -259,7 +269,7 @@ function normalizedTarget(target: MigrationAdministrationTarget): Readonly<Recor
             : target.kind === 'grant' && target.scope === 'table'
               ? ['kind', 'principal', 'scope', 'schema', 'table', 'privileges']
               : target.kind === 'trigger'
-                ? ['kind', 'schema', 'table', 'trigger']
+                ? ['kind', 'schema', 'table', 'trigger', 'timing', 'event', 'destinationSchema', 'destinationTable', 'mappings']
                 : undefined;
   if (expected === undefined || Object.keys(target).length !== expected.length || Object.keys(target).some((key) => !expected.includes(key)))
     throw new MigrationAdministrationInputError();

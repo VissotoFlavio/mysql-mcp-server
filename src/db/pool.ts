@@ -13,6 +13,7 @@ import { normalizeAlterTableDropColumnInput, type AlterTableDropColumnInput } fr
 import { normalizeAlterTableDropForeignKeyInput, type AlterTableDropForeignKeyInput } from '../tools/alter-table-drop-foreign-key-input.js';
 import { normalizeAlterTableModifyColumnInput, type AlterTableModifyColumnInput } from '../tools/alter-table-modify-column-input.js';
 import { normalizeAlterTableRenameColumnInput, type AlterTableRenameColumnInput } from '../tools/alter-table-rename-column-input.js';
+import { normalizeCreateAppendOnlyTriggerInput, type CreateAppendOnlyTriggerInput } from '../tools/create-append-only-trigger-input.js';
 import { normalizeCreateIndexInput, type CreateIndexInput } from '../tools/create-index-input.js';
 import { normalizeCreateMigrationPrincipalInput, type CreateMigrationPrincipalInput } from '../tools/create-migration-principal-input.js';
 import { normalizeCreateSchemaInput, type CreateSchemaInput } from '../tools/create-schema-input.js';
@@ -63,12 +64,14 @@ import { sanitizeDmlDriverCode } from './dml-error-codes.js';
 import { validateDropSchemaMetadata, verifyDropSchemaMetadata } from './metadata.js';
 import { buildGrantMigrationPrivilegesStatement } from './migration-grant-builder.js';
 import { buildCreateMigrationPrincipalStatement } from './migration-principal-builder.js';
+import { buildCreateAppendOnlyTriggerStatement } from './migration-trigger-builder.js';
 import {
   assertAlterTableAddColumnSql,
   assertAlterTableAddForeignKeySql,
   assertAlterTableModifyColumnSql,
   assertAlterTableRenameColumnSql,
   assertCreateIndexSql,
+  assertCreateAppendOnlyTriggerSql,
   assertCreateMigrationPrincipalSql,
   assertCreateSchemaSql,
   assertCreateUniqueIndexSql,
@@ -399,6 +402,7 @@ declare const alterTableAddForeignKeyStatementBrand: unique symbol;
 declare const alterTableModifyColumnStatementBrand: unique symbol;
 declare const alterTableRenameColumnStatementBrand: unique symbol;
 declare const renameTableStatementBrand: unique symbol;
+declare const createAppendOnlyTriggerStatementBrand: unique symbol;
 declare const createMigrationPrincipalStatementBrand: unique symbol;
 declare const grantMigrationPrivilegesStatementBrand: unique symbol;
 
@@ -456,6 +460,9 @@ export interface AlterTableRenameColumnStatement {
 }
 export interface RenameTableStatement {
   readonly [renameTableStatementBrand]: true;
+}
+export interface CreateAppendOnlyTriggerStatement {
+  readonly [createAppendOnlyTriggerStatementBrand]: true;
 }
 export interface CreateMigrationPrincipalStatement {
   readonly [createMigrationPrincipalStatementBrand]: true;
@@ -528,6 +535,7 @@ export interface DdlConnectionLayer {
 }
 
 export interface MigrationAdministrationConnectionLayer {
+  executeCreateAppendOnlyTrigger(statement: CreateAppendOnlyTriggerStatement): Promise<CreateTableExecutionResult>;
   executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult>;
   executeGrantMigrationPrivileges(statement: GrantMigrationPrivilegesStatement): Promise<CreateTableExecutionResult>;
 }
@@ -593,6 +601,10 @@ type DdlStatementData =
   | Readonly<{ operation: 'alter_table_rename_column'; sql: string; input: AlterTableRenameColumnInput }>
   | Readonly<{ operation: 'rename_table'; sql: string; input: RenameTableInput }>;
 const ddlStatementRegistry = new WeakMap<DdlStatement, DdlStatementData>();
+interface MigrationTriggerStatementData {
+  readonly sql: string;
+}
+const migrationTriggerStatementRegistry = new WeakMap<CreateAppendOnlyTriggerStatement, MigrationTriggerStatementData>();
 interface MigrationAdministrationStatementData {
   readonly sql: string;
   readonly values: ExecuteValues;
@@ -602,6 +614,21 @@ interface MigrationGrantStatementData {
   readonly sql: string;
 }
 const migrationGrantStatementRegistry = new WeakMap<GrantMigrationPrivilegesStatement, MigrationGrantStatementData>();
+
+/** Creates the sole executable CREATE TRIGGER capability from a declarative input. */
+export function createCreateAppendOnlyTriggerStatement(input: CreateAppendOnlyTriggerInput): CreateAppendOnlyTriggerStatement {
+  let normalized: CreateAppendOnlyTriggerInput;
+  let statementData: MigrationTriggerStatementData;
+  try {
+    normalized = normalizeCreateAppendOnlyTriggerInput(input);
+    statementData = buildCreateAppendOnlyTriggerStatement(normalized);
+  } catch {
+    throw new MigrationAdministrationPolicyError();
+  }
+  const statement = Object.freeze({}) as CreateAppendOnlyTriggerStatement;
+  migrationTriggerStatementRegistry.set(statement, Object.freeze(statementData));
+  return statement;
+}
 
 /** Creates the sole executable CREATE USER capability from normalized input and an internally resolved password. */
 export function createCreateMigrationPrincipalStatement(input: CreateMigrationPrincipalInput, password: string): CreateMigrationPrincipalStatement {
@@ -1258,6 +1285,31 @@ export function createConnectionLayer({
     }
   }
 
+  async function executeCreateAppendOnlyTrigger(statement: CreateAppendOnlyTriggerStatement): Promise<CreateTableExecutionResult> {
+    let statementData: MigrationTriggerStatementData | undefined;
+    try {
+      if (typeof statement !== 'object' || statement === null || !migrationTriggerStatementRegistry.has(statement))
+        throw new MigrationAdministrationPolicyError();
+      statementData = migrationTriggerStatementRegistry.get(statement);
+      if (statementData === undefined) throw new MigrationAdministrationPolicyError();
+      assertCreateAppendOnlyTriggerSql(statementData.sql);
+    } catch {
+      throw new MigrationAdministrationInputError();
+    }
+
+    let submitted = false;
+    try {
+      submitted = true;
+      const [result] = await pool.execute({ sql: statementData.sql, timeout: config.queryTimeoutMs });
+      return normalizeCreateTableResult(result, 0);
+    } catch (error) {
+      if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
+        throw new MigrationAdministrationExecutionError(submitted);
+      if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
+      throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
+    }
+  }
+
   async function executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult> {
     let statementData: MigrationAdministrationStatementData | undefined;
     try {
@@ -1407,6 +1459,7 @@ export function createConnectionLayer({
   });
 
   const migrationAdministration: MigrationAdministrationConnectionLayer = Object.freeze({
+    executeCreateAppendOnlyTrigger,
     executeCreateMigrationPrincipal,
     executeGrantMigrationPrivileges,
   });
