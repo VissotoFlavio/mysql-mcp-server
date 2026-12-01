@@ -57,3 +57,5 @@ Integration tests require separate explicit environment guards and a disposable 
 ### Local E2E runtime
 
 With Docker running, `npm run test:e2e:runtime` builds the MCP, starts a disposable MySQL 8.4 service, and exercises the built server through real MCP stdio processes. It generates temporary reader, writer/DDL, and migration-administration profiles and secrets. The suite covers connection and discovery, bounded queries and EXPLAIN, DML previews and writes, structural and destructive DDL, account creation, privilege grants, and all six trigger timing/event combinations. It verifies post-operation state and sanitized audit and error contracts, then removes the test profiles, processes, users, schemas, container, network, and volumes. It never reads local MCP profiles or external database configuration.
+
+See the [release E2E guide](docs/release-e2e.md) for the CI and candidate workflow and a map of MCP tools to scenarios.
