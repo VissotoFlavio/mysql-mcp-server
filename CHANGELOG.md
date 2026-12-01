@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-01
+
 - [#237 — gate release candidates on E2E validation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/237): runs disposable MySQL E2E in release pull request CI, supports `rp retest`, and requires a successful E2E check for the candidate's exact source commit.
 
 - [#235 — cover migration administration end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/235): verifies principal creation, privilege effects, all six trigger timing/event combinations, and sanitized audit and error outcomes on disposable MySQL. Fixes MySQL 8.4 compatibility for account passwords and trigger creation.
