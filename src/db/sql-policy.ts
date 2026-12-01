@@ -657,10 +657,12 @@ export function assertCreateAppendOnlyTriggerSql(sql: string): void {
     typeof sql !== 'string' ||
     !new RegExp(
       '^CREATE TRIGGER ' +
+        '(?<sourceSchema>' +
+        identifier +
+        ')\\.' +
         identifier +
         ' (?:BEFORE|AFTER) (?:INSERT|UPDATE|DELETE) ON ' +
-        identifier +
-        '\\.' +
+        '\\k<sourceSchema>\\.' +
         identifier +
         ' FOR EACH ROW INSERT INTO ' +
         identifier +

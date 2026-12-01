@@ -178,7 +178,7 @@ test('accepts all MySQL trigger timing and event combinations with valid OLD and
 test('builds a canonical declarative trigger without accepting a trigger body', () => {
   assert.equal(
     buildCreateAppendOnlyTriggerStatement(input()).sql,
-    'CREATE TRIGGER `orders_append_event` AFTER UPDATE ON `application`.`orders` FOR EACH ROW INSERT INTO `audit`.`order_events` (`order_id`, `status`) VALUES (OLD.`id`, NEW.`status`)',
+    'CREATE TRIGGER `application`.`orders_append_event` AFTER UPDATE ON `application`.`orders` FOR EACH ROW INSERT INTO `audit`.`order_events` (`order_id`, `status`) VALUES (OLD.`id`, NEW.`status`)',
   );
 });
 

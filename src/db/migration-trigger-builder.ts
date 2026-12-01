@@ -11,11 +11,12 @@ function identifier(value: string): string {
 /** Produces one canonical row-level trigger with a declarative INSERT body. */
 export function buildCreateAppendOnlyTriggerStatement(input: CreateAppendOnlyTriggerInput): BuiltCreateAppendOnlyTriggerStatement {
   const normalized = normalizeCreateAppendOnlyTriggerInput(input);
+  const sourceSchema = identifier(normalized.source.schema);
   const destinationColumns = normalized.mappings.map((mapping) => identifier(mapping.destinationColumn)).join(', ');
   const sourceValues = normalized.mappings.map((mapping) => `${mapping.sourceRow}.${identifier(mapping.sourceColumn)}`).join(', ');
   return Object.freeze({
     sql:
-      `CREATE TRIGGER ${identifier(normalized.trigger)} ${normalized.timing} ${normalized.event} ON ${identifier(normalized.source.schema)}.${identifier(normalized.source.table)} FOR EACH ROW ` +
+      `CREATE TRIGGER ${sourceSchema}.${identifier(normalized.trigger)} ${normalized.timing} ${normalized.event} ON ${sourceSchema}.${identifier(normalized.source.table)} FOR EACH ROW ` +
       `INSERT INTO ${identifier(normalized.destination.schema)}.${identifier(normalized.destination.table)} (${destinationColumns}) VALUES (${sourceValues})`,
   });
 }

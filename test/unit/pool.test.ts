@@ -847,7 +847,7 @@ test('creates migration triggers only through an opaque canonical capability', a
   assert.deepEqual(result, { warningStatus: 0 });
   assert.equal(executeCalls, 1);
   assert.deepEqual(receivedOptions, {
-    sql: 'CREATE TRIGGER `orders_append_event` AFTER UPDATE ON `application`.`orders` FOR EACH ROW INSERT INTO `audit`.`order_events` (`order_id`, `status`) VALUES (OLD.`id`, NEW.`status`)',
+    sql: 'CREATE TRIGGER `application`.`orders_append_event` AFTER UPDATE ON `application`.`orders` FOR EACH ROW INSERT INTO `audit`.`order_events` (`order_id`, `status`) VALUES (OLD.`id`, NEW.`status`)',
     timeout: 30_000,
   });
 
