@@ -7,6 +7,7 @@ import { toSafeDmlOutcome } from '../../src/db/dml-audit.js';
 import {
   ConnectionError,
   createAuditedDmlStatement,
+  createCreateAppendOnlyTriggerStatement,
   createConnectionLayer,
   createCreateMigrationPrincipalStatement,
   createGrantMigrationPrivilegesStatement,
@@ -792,6 +793,59 @@ test('grants migration privileges only through an opaque canonical capability', 
   for (const forged of [{ sql: "GRANT SELECT ON `app`.* TO 'other'@'%'" }, new Proxy(statement, {})]) {
     await assert.rejects(
       () => layer.migrationAdministration.executeGrantMigrationPrivileges(forged as never),
+      (error: unknown) => error instanceof MigrationAdministrationInputError,
+    );
+  }
+  assert.equal(executeCalls, 1);
+  await layer.close();
+});
+
+test('creates migration triggers only through an opaque canonical capability', async () => {
+  let executeCalls = 0;
+  let receivedOptions: unknown;
+  const layer = createConnectionLayer({
+    environment: validEnvironment(),
+    driver: {
+      createPool() {
+        return {
+          async query() {
+            return [[]];
+          },
+          async execute(options: unknown) {
+            executeCalls += 1;
+            receivedOptions = options;
+            return [{ affectedRows: 0, warningStatus: 0 }, []];
+          },
+          async end() {},
+        } as never;
+      },
+    },
+  });
+  const statement = createCreateAppendOnlyTriggerStatement({
+    trigger: 'orders_append_event',
+    timing: 'AFTER',
+    event: 'UPDATE',
+    source: { schema: 'application', table: 'orders' },
+    destination: { schema: 'audit', table: 'order_events' },
+    mappings: [
+      { destinationColumn: 'order_id', sourceRow: 'OLD', sourceColumn: 'id' },
+      { destinationColumn: 'status', sourceRow: 'NEW', sourceColumn: 'status' },
+    ],
+    confirmation: 'confirm:create_append_only_trigger:placeholder',
+  });
+
+  const result = await layer.migrationAdministration.executeCreateAppendOnlyTrigger(statement);
+
+  assert.deepEqual(result, { warningStatus: 0 });
+  assert.equal(executeCalls, 1);
+  assert.deepEqual(receivedOptions, {
+    sql: 'CREATE TRIGGER `orders_append_event` AFTER UPDATE ON `application`.`orders` FOR EACH ROW INSERT INTO `audit`.`order_events` (`order_id`, `status`) VALUES (OLD.`id`, NEW.`status`)',
+    timeout: 30_000,
+  });
+
+  for (const forged of [{ sql: 'CREATE TRIGGER anything' }, new Proxy(statement, {})]) {
+    await assert.rejects(
+      () => layer.migrationAdministration.executeCreateAppendOnlyTrigger(forged as never),
       (error: unknown) => error instanceof MigrationAdministrationInputError,
     );
   }

@@ -112,7 +112,17 @@ test('emits a redacted migration-administration audit lifecycle and safe outcome
   const request = {
     operation: 'create_append_only_trigger' as const,
     effectivePrincipal: 'migration_admin@localhost',
-    target: { kind: 'trigger' as const, schema: 'application', table: 'orders', trigger: 'orders_append_event' },
+    target: {
+      kind: 'trigger' as const,
+      schema: 'application',
+      table: 'orders',
+      trigger: 'orders_append_event',
+      timing: 'AFTER',
+      event: 'INSERT',
+      destinationSchema: 'application',
+      destinationTable: 'event_log',
+      mappings: 'order_id:NEW:id',
+    },
   };
   const attempt = createMigrationAdministrationAuditAttempt(request, {
     writer: (line) => lines.push(line),
