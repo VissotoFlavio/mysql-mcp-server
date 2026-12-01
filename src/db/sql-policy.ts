@@ -648,3 +648,17 @@ export function assertCreateMigrationPrincipalSql(sql: string): void {
   )
     throw new MigrationAdministrationPolicyError();
 }
+
+/** Defense in depth for one internally minted, schema- or table-scoped GRANT statement. */
+export function assertGrantMigrationPrivilegesSql(sql: string): void {
+  const privilege = '[A-Z][A-Z_]*(?: [A-Z][A-Z_]*)*';
+  const identifier = '`[A-Za-z_][A-Za-z0-9_$]{0,63}`';
+  if (
+    typeof sql !== 'string' ||
+    !new RegExp(
+      `^GRANT ${privilege}(?:, ${privilege})* ON ${identifier}(?:\\.${identifier}|\\.\\*) TO '[A-Za-z0-9][A-Za-z0-9._$-]{0,31}'@'[A-Za-z0-9%_][A-Za-z0-9.%_:-]{0,254}'$`,
+      'u',
+    ).test(sql)
+  )
+    throw new MigrationAdministrationPolicyError();
+}

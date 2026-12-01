@@ -10,7 +10,7 @@ All current structured DML and DDL tools are advertised at startup. There are no
 
 MySQL is the authorization boundary. The configured account must have the appropriate privileges; the existing MCP surface never grants, elevates, or changes those permissions. It continues to validate identifiers, bound input and output, validate relevant metadata, audit mutations, and avoid automatic retry after an uncertain write.
 
-The package includes one disabled-by-default migration-administration tool: `create_migration_principal`. When its dedicated opt-in and local credential reference are configured, it creates one absent account through a strict structured contract. Grant and trigger administration are not yet exposed. Its configuration, confirmation and redacted-audit contracts are documented in [configuration](docs/configuration.md).
+The package includes two disabled-by-default migration-administration tools: `create_migration_principal` creates one absent account from a local credential reference, and `grant_migration_privileges` grants structurally valid MySQL privilege names on one existing schema or table. Their dedicated opt-ins, confirmations and redacted-audit contracts are documented in [configuration](docs/configuration.md). Trigger administration is not yet exposed.
 
 For example:
 
@@ -21,6 +21,7 @@ For example:
 - `alter_table_drop_column`: `{ schema, table, column, reason }`
 - `drop_schema`: `{ schema, reason }`
 - `create_migration_principal`: `{ user, host, credentialReference, confirmation }` when its dedicated opt-in is enabled
+- `grant_migration_privileges`: `{ user, host, privileges, target, confirmation }` when its dedicated opt-in is enabled
 
 Preview tools remain read-only helpers, but do not issue execution tokens and are not required before update or delete.
 
