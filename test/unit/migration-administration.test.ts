@@ -94,7 +94,7 @@ test('resolves only an enabled named credential reference and never includes the
 test('requires a deterministic confirmation bound to the exact operation and target', () => {
   const target = { kind: 'table' as const, schema: 'application', table: 'event_log' };
   const confirmation = createMigrationAdministrationConfirmation('grant_migration_privileges', target);
-  assert.match(confirmation, /^confirm:grant_migration_privileges:[a-f0-9]{64}$/u);
+  assert.equal(confirmation, 'confirm:grant_migration_privileges:{"kind":"table","schema":"application","table":"event_log"}');
   assert.doesNotThrow(() => assertMigrationAdministrationConfirmation('grant_migration_privileges', target, confirmation));
   assert.throws(
     () => assertMigrationAdministrationConfirmation('grant_migration_privileges', { ...target, table: 'other_log' }, confirmation),

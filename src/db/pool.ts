@@ -2,6 +2,11 @@ import type { ExecuteValues } from 'mysql2';
 import mysql, { type Pool, type PoolConnection, type PoolOptions, type QueryResult, type QueryValues } from 'mysql2/promise';
 
 import { loadConnectionConfig, type ConnectionConfig, type Environment, type ReadFile } from '../config.js';
+import {
+  MigrationAdministrationDriverError,
+  MigrationAdministrationExecutionError,
+  MigrationAdministrationInputError,
+} from '../migration-administration.js';
 import { normalizeAlterTableAddColumnInput, type AlterTableAddColumnInput } from '../tools/alter-table-add-column-input.js';
 import { normalizeAlterTableAddForeignKeyInput, type AlterTableAddForeignKeyInput } from '../tools/alter-table-add-foreign-key-input.js';
 import { normalizeAlterTableDropColumnInput, type AlterTableDropColumnInput } from '../tools/alter-table-drop-column-input.js';
@@ -9,6 +14,7 @@ import { normalizeAlterTableDropForeignKeyInput, type AlterTableDropForeignKeyIn
 import { normalizeAlterTableModifyColumnInput, type AlterTableModifyColumnInput } from '../tools/alter-table-modify-column-input.js';
 import { normalizeAlterTableRenameColumnInput, type AlterTableRenameColumnInput } from '../tools/alter-table-rename-column-input.js';
 import { normalizeCreateIndexInput, type CreateIndexInput } from '../tools/create-index-input.js';
+import { normalizeCreateMigrationPrincipalInput, type CreateMigrationPrincipalInput } from '../tools/create-migration-principal-input.js';
 import { normalizeCreateSchemaInput, type CreateSchemaInput } from '../tools/create-schema-input.js';
 import { normalizeCreateTableInput, type CreateTableInput } from '../tools/create-table-input.js';
 import { normalizeCreateUniqueIndexInput, type CreateUniqueIndexInput } from '../tools/create-unique-index-input.js';
@@ -54,12 +60,14 @@ import {
 } from './dml-builder.js';
 import { sanitizeDmlDriverCode } from './dml-error-codes.js';
 import { validateDropSchemaMetadata, verifyDropSchemaMetadata } from './metadata.js';
+import { buildCreateMigrationPrincipalStatement } from './migration-principal-builder.js';
 import {
   assertAlterTableAddColumnSql,
   assertAlterTableAddForeignKeySql,
   assertAlterTableModifyColumnSql,
   assertAlterTableRenameColumnSql,
   assertCreateIndexSql,
+  assertCreateMigrationPrincipalSql,
   assertCreateSchemaSql,
   assertCreateUniqueIndexSql,
   assertDropIndexSql,
@@ -75,6 +83,7 @@ import {
   assertDmlSql,
   DdlPolicyError,
   DmlPolicyError,
+  MigrationAdministrationPolicyError,
   assertReadOnlySql,
 } from './sql-policy.js';
 
@@ -193,6 +202,32 @@ function safeDdlDriverCode(error: unknown): string | undefined {
       } catch {
         continue;
       }
+    }
+  } catch {
+    /* safe fallback */
+  }
+  return undefined;
+}
+
+function safeMigrationAdministrationDriverCode(error: unknown): string | undefined {
+  try {
+    if (typeof error !== 'object' || error === null) return undefined;
+    for (const key of ['code', 'errno']) {
+      if (!Object.hasOwn(error, key)) continue;
+      const code = String((error as Record<string, unknown>)[key]);
+      if (
+        [
+          'ER_ACCESS_DENIED_ERROR',
+          'ER_DBACCESS_DENIED_ERROR',
+          'ER_TABLEACCESS_DENIED_ERROR',
+          '1044',
+          '1045',
+          '1142',
+          'ER_CANNOT_USER',
+          '1396',
+        ].includes(code)
+      )
+        return code;
     }
   } catch {
     /* safe fallback */
@@ -361,6 +396,7 @@ declare const alterTableAddForeignKeyStatementBrand: unique symbol;
 declare const alterTableModifyColumnStatementBrand: unique symbol;
 declare const alterTableRenameColumnStatementBrand: unique symbol;
 declare const renameTableStatementBrand: unique symbol;
+declare const createMigrationPrincipalStatementBrand: unique symbol;
 
 export interface DmlStatement {
   readonly [dmlStatementBrand]: true;
@@ -416,6 +452,9 @@ export interface AlterTableRenameColumnStatement {
 }
 export interface RenameTableStatement {
   readonly [renameTableStatementBrand]: true;
+}
+export interface CreateMigrationPrincipalStatement {
+  readonly [createMigrationPrincipalStatementBrand]: true;
 }
 
 export interface DmlConnectionLayer {
@@ -481,6 +520,10 @@ export interface DdlConnectionLayer {
   executeRenameTableWithOperationId(statement: RenameTableStatement): Promise<readonly [CreateTableExecutionResult, string]>;
 }
 
+export interface MigrationAdministrationConnectionLayer {
+  executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult>;
+}
+
 export interface ConnectionLayer {
   readonly queryTimeoutMs: number;
   queryOptions(): Readonly<{ timeout: number }>;
@@ -495,6 +538,7 @@ export interface ConnectionLayer {
 export interface ConnectionLayerBundle extends ConnectionLayer {
   readonly dml: DmlConnectionLayer;
   readonly ddl: DdlConnectionLayer;
+  readonly migrationAdministration: MigrationAdministrationConnectionLayer;
 }
 
 interface DmlStatementData {
@@ -541,6 +585,26 @@ type DdlStatementData =
   | Readonly<{ operation: 'alter_table_rename_column'; sql: string; input: AlterTableRenameColumnInput }>
   | Readonly<{ operation: 'rename_table'; sql: string; input: RenameTableInput }>;
 const ddlStatementRegistry = new WeakMap<DdlStatement, DdlStatementData>();
+interface MigrationAdministrationStatementData {
+  readonly sql: string;
+  readonly values: ExecuteValues;
+}
+const migrationAdministrationStatementRegistry = new WeakMap<CreateMigrationPrincipalStatement, MigrationAdministrationStatementData>();
+
+/** Creates the sole executable CREATE USER capability from normalized input and an internally resolved password. */
+export function createCreateMigrationPrincipalStatement(input: CreateMigrationPrincipalInput, password: string): CreateMigrationPrincipalStatement {
+  let normalized: CreateMigrationPrincipalInput;
+  let statementData: MigrationAdministrationStatementData;
+  try {
+    normalized = normalizeCreateMigrationPrincipalInput(input);
+    statementData = buildCreateMigrationPrincipalStatement(normalized, password);
+  } catch {
+    throw new MigrationAdministrationPolicyError();
+  }
+  const statement = Object.freeze({}) as CreateMigrationPrincipalStatement;
+  migrationAdministrationStatementRegistry.set(statement, Object.freeze(statementData));
+  return statement;
+}
 
 /** Creates the capability-bound form of the option-limited CREATE SCHEMA statement. */
 export function createCreateSchemaStatement(input: CreateSchemaInput): CreateSchemaStatement {
@@ -1167,6 +1231,31 @@ export function createConnectionLayer({
     }
   }
 
+  async function executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult> {
+    let statementData: MigrationAdministrationStatementData | undefined;
+    try {
+      if (typeof statement !== 'object' || statement === null || !migrationAdministrationStatementRegistry.has(statement))
+        throw new MigrationAdministrationPolicyError();
+      statementData = migrationAdministrationStatementRegistry.get(statement);
+      if (statementData === undefined) throw new MigrationAdministrationPolicyError();
+      assertCreateMigrationPrincipalSql(statementData.sql);
+    } catch {
+      throw new MigrationAdministrationInputError();
+    }
+
+    let submitted = false;
+    try {
+      submitted = true;
+      const [result] = await pool.execute({ sql: statementData.sql, timeout: config.queryTimeoutMs }, statementData.values);
+      return normalizeCreateTableResult(result, 0);
+    } catch (error) {
+      if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
+        throw new MigrationAdministrationExecutionError(submitted);
+      if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
+      throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
+    }
+  }
+
   const ddl: DdlConnectionLayer = Object.freeze({
     async executeCreateSchema(statement: CreateSchemaStatement): Promise<CreateTableExecutionResult> {
       const [result] = await executeDdlWithOperationId(statement, 'create_schema');
@@ -1265,6 +1354,8 @@ export function createConnectionLayer({
     executeRenameTableWithOperationId: (statement: RenameTableStatement) => executeDdlWithOperationId(statement, 'rename_table'),
   });
 
+  const migrationAdministration: MigrationAdministrationConnectionLayer = Object.freeze({ executeCreateMigrationPrincipal });
+
   return Object.freeze({
     queryTimeoutMs: config.queryTimeoutMs,
     queryOptions: () => queryOptions,
@@ -1286,6 +1377,7 @@ export function createConnectionLayer({
     },
     dml,
     ddl,
+    migrationAdministration,
     async verifyConnection(): Promise<void> {
       await verifyConnection(pool);
     },

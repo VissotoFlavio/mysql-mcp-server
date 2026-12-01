@@ -8,11 +8,13 @@ import {
   ConnectionError,
   createAuditedDmlStatement,
   createConnectionLayer,
+  createCreateMigrationPrincipalStatement,
   type ConnectionLayer,
   wasDmlSubmitted,
   verifyConnection,
 } from '../../src/db/pool.js';
 import { DmlPolicyError, SqlPolicyError } from '../../src/db/sql-policy.js';
+import { MigrationAdministrationInputError } from '../../src/migration-administration.js';
 import { DmlInputValidationError } from '../../src/tools/dml-input.js';
 
 import { validEnvironment } from './fixtures.js';
@@ -699,6 +701,56 @@ test('creates opaque executable statements only from builder input', async () =>
 
   assert.deepEqual(receivedValues, ['admin', 1]);
   assert(Object.isFrozen(receivedValues as object));
+});
+
+test('creates migration principals only through an opaque canonical capability', async () => {
+  let executeCalls = 0;
+  let receivedOptions: unknown;
+  let receivedValues: unknown;
+  const layer = createConnectionLayer({
+    environment: validEnvironment(),
+    driver: {
+      createPool() {
+        return {
+          async query() {
+            return [[]];
+          },
+          async execute(options: unknown, values: unknown) {
+            executeCalls += 1;
+            receivedOptions = options;
+            receivedValues = values;
+            return [{ affectedRows: 0, warningStatus: 0 }, []];
+          },
+          async end() {},
+        } as never;
+      },
+    },
+  });
+  const statement = createCreateMigrationPrincipalStatement(
+    {
+      user: 'migration_executor',
+      host: '%',
+      credentialReference: 'migration_executor',
+      confirmation: 'confirm:create_migration_principal:{"kind":"principal","principal":"migration_executor@%"}',
+    },
+    'synthetic-migration-password',
+  );
+
+  const result = await layer.migrationAdministration.executeCreateMigrationPrincipal(statement);
+
+  assert.deepEqual(result, { warningStatus: 0 });
+  assert.equal(executeCalls, 1);
+  assert.deepEqual(receivedOptions, { sql: "CREATE USER 'migration_executor'@'%' IDENTIFIED BY ?", timeout: 30_000 });
+  assert.deepEqual(receivedValues, ['synthetic-migration-password']);
+
+  for (const forged of [{ sql: "CREATE USER 'other'@'%' IDENTIFIED BY ?" }, new Proxy(statement, {})]) {
+    await assert.rejects(
+      () => layer.migrationAdministration.executeCreateMigrationPrincipal(forged as never),
+      (error: unknown) => error instanceof MigrationAdministrationInputError,
+    );
+  }
+  assert.equal(executeCalls, 1);
+  await layer.close();
 });
 
 test('snapshots audit metadata when minting a DML capability', async () => {

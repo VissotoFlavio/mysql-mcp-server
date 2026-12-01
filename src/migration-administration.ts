@@ -69,7 +69,7 @@ const OPERATION_ENVIRONMENT_NAMES: Readonly<Record<MigrationAdministrationOperat
 });
 const REFERENCE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 const PASSWORD_ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
-const IDENTIFIER = /^(?=.{1,64}$)[^\0\r\n]+$/u;
+const IDENTIFIER = /^(?=.{1,512}$)[^\0\r\n]+$/u;
 const MAX_CREDENTIAL_REFERENCES = 16;
 
 const OUTCOMES = Object.freeze({
@@ -151,6 +151,16 @@ export class MigrationAdministrationExecutionError extends Error {
   constructor(readonly submitted: boolean) {
     super('The migration-administration operation could not be completed.');
     this.name = 'MigrationAdministrationExecutionError';
+  }
+}
+
+export class MigrationAdministrationDriverError extends MigrationAdministrationExecutionError {
+  constructor(
+    readonly driverCode: string | undefined,
+    submitted: boolean,
+  ) {
+    super(submitted);
+    this.name = 'MigrationAdministrationDriverError';
   }
 }
 
@@ -262,7 +272,7 @@ export function createMigrationAdministrationConfirmation(
   target: MigrationAdministrationTarget,
 ): string {
   if (!MIGRATION_ADMINISTRATION_OPERATIONS.includes(operation)) throw new MigrationAdministrationInputError();
-  return `confirm:${operation}:${targetHash(target)}`;
+  return `confirm:${operation}:${JSON.stringify(normalizedTarget(target))}`;
 }
 
 export function assertMigrationAdministrationConfirmation(
@@ -288,9 +298,19 @@ export function toSafeMigrationAdministrationOutcome(error: unknown, submitted: 
   if (isInstance(error, MigrationAdministrationCapabilityDisabledError)) return OUTCOMES.disabled;
   if (isInstance(error, MigrationAdministrationPermissionError)) return OUTCOMES.permission;
   if (isInstance(error, MigrationAdministrationConflictError)) return OUTCOMES.conflict;
+  if (isInstance(error, MigrationAdministrationDriverError)) {
+    const code = (error as MigrationAdministrationDriverError).driverCode;
+    if (['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR', '1044', '1045', '1142'].includes(code ?? ''))
+      return OUTCOMES.permission;
+    if (['ER_CANNOT_USER', '1396'].includes(code ?? '')) return OUTCOMES.conflict;
+  }
   if (isInstance(error, MigrationAdministrationExecutionError))
     return (error as MigrationAdministrationExecutionError).submitted ? OUTCOMES.unknown : OUTCOMES.failed;
   return submitted ? OUTCOMES.unknown : OUTCOMES.failed;
+}
+
+export function wasMigrationAdministrationSubmitted(error: unknown): boolean {
+  return isInstance(error, MigrationAdministrationExecutionError) && (error as MigrationAdministrationExecutionError).submitted === true;
 }
 
 function auditPrincipalHash(value: unknown): string {
