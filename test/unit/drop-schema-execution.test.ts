@@ -63,7 +63,7 @@ test('drop_schema executes directly, validates metadata, and verifies the result
                 executeCalls += 1;
                 dropped = true;
                 assert.equal(options.sql, 'DROP SCHEMA `isolated`');
-                return [{ affectedRows: 1, warningStatus: 0 }, []];
+                return [{ affectedRows: 5, warningStatus: 0 }, []];
               },
               release() {},
             };

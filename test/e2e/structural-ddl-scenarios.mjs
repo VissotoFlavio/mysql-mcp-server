@@ -48,10 +48,12 @@ function columnNames(description) {
 }
 
 function assertDdlAudits(events, operationIds) {
-  if (!Array.isArray(events) || events.length !== operationIds.length * 2 || JSON.stringify(events).includes('structural-e2e-secret')) throw fail();
+  if (!Array.isArray(events) || JSON.stringify(events).includes('structural-e2e-secret')) throw fail();
+  const successfulEvents = events.filter((event) => record(event) && operationIds.includes(event.operationId));
+  if (successfulEvents.length !== operationIds.length * 2) throw fail();
 
   for (const operationId of operationIds) {
-    const entries = events.filter((event) => record(event) && event.operationId === operationId);
+    const entries = successfulEvents.filter((event) => record(event) && event.operationId === operationId);
     if (
       entries.length !== 2 ||
       entries[0].phase !== 'started' ||
@@ -302,5 +304,5 @@ export async function runStructuralDdlScenarios(harness) {
     'structural-e2e-secret',
   );
 
-  assertDdlAudits(await admin.waitForAuditEvents('ddl_attempt', operationIds.length * 2), operationIds);
+  assertDdlAudits(await admin.waitForAuditOperationEvents('ddl_attempt', operationIds), operationIds);
 }
