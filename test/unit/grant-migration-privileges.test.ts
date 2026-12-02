@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 
-import { buildGrantMigrationPrivilegesStatement } from '../../src/db/migration-grant-builder.js';
-import { migrationGrantTarget } from '../../src/db/migration-grant-metadata.js';
+import { buildGrantMigrationPrivilegesStatement, buildRevokeMigrationPrivilegesStatement } from '../../src/db/migration-grant-builder.js';
+import { migrationGrantTarget, migrationRevokeTarget } from '../../src/db/migration-grant-metadata.js';
 import { createMigrationAdministrationConfirmation } from '../../src/migration-administration.js';
 import { createMcpApplication } from '../../src/server.js';
 import {
@@ -23,6 +23,8 @@ interface ConnectedApplicationOptions {
   readonly principalRows?: unknown;
   readonly schemaRows?: unknown;
   readonly tableRows?: unknown;
+  readonly columnRows?: unknown;
+  readonly revokeEnabled?: boolean;
   readonly execute?: () => Promise<unknown> | unknown;
 }
 
@@ -47,16 +49,15 @@ function input(overrides: Partial<GrantMigrationPrivilegesInput> = {}): GrantMig
   });
 }
 
-function environment() {
-  return validEnvironment({ MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED: 'true' });
-}
-
 async function connectedApplication(options: ConnectedApplicationOptions = {}) {
   const auditLines: string[] = [];
   let executeOptions: unknown;
   let executeCalls = 0;
   const application = createMcpApplication({
-    environment: environment(),
+    environment: validEnvironment({
+      MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED: 'true',
+      MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED: options.revokeEnabled === true ? 'true' : 'false',
+    }),
     migrationAdministrationAuditWriter: (line) => auditLines.push(line),
     driver: {
       createPool: () =>
@@ -74,6 +75,10 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
             if (query.sql.includes('FROM information_schema.TABLES')) {
               assert.deepEqual(values, [schema, 'orders']);
               return [options.tableRows ?? [{ schemaName: schema, tableName: 'orders' }], []];
+            }
+            if (query.sql.includes('FROM information_schema.COLUMNS')) {
+              assert.deepEqual(values, [schema, 'orders', 'external_id']);
+              return [options.columnRows ?? [{ schemaName: schema, tableName: 'orders', columnName: 'external_id' }], []];
             }
             assert.fail(`unexpected query ${query.sql}`);
           },
@@ -127,10 +132,46 @@ test('accepts structurally valid MySQL privilege names without a business allowl
   );
 });
 
-test('builds canonical schema and table GRANT statements without accepting SQL fragments', () => {
+test('builds canonical schema, table, and column GRANT statements without accepting SQL fragments', () => {
   assert.equal(buildGrantMigrationPrivilegesStatement(input()).sql, "GRANT SELECT, ALTER ON `app`.* TO 'migration_executor'@'%'");
   const tableInput = input({ target: { scope: 'table', schema, table: 'orders' } });
   assert.equal(buildGrantMigrationPrivilegesStatement(tableInput).sql, "GRANT SELECT, ALTER ON `app`.`orders` TO 'migration_executor'@'%'");
+  const columnInput = input({ target: { scope: 'column', schema, table: 'orders', columns: ['external_id'] }, privileges: ['select'] });
+  assert.equal(buildGrantMigrationPrivilegesStatement(columnInput).sql, "GRANT SELECT (`external_id`) ON `app`.`orders` TO 'migration_executor'@'%'");
+  assert.equal(
+    buildRevokeMigrationPrivilegesStatement(columnInput).sql,
+    "REVOKE SELECT (`external_id`) ON `app`.`orders` FROM 'migration_executor'@'%'",
+  );
+});
+
+test('grants and revokes one exact column privilege with distinct confirmations and redacted audit data', async () => {
+  const columnInput = input({ target: { scope: 'column', schema, table: 'orders', columns: ['external_id'] }, privileges: ['select'] });
+  const context = await connectedApplication({ revokeEnabled: true });
+  try {
+    const grant = await context.request('tools/call', { name: 'grant_migration_privileges', arguments: columnInput });
+    assert.equal(grant.result?.isError, undefined);
+    assert.deepEqual(context.executeOptions, { sql: "GRANT SELECT (`external_id`) ON `app`.`orders` TO 'migration_executor'@'%'", timeout: 30_000 });
+
+    const revokeInput = Object.freeze({
+      ...columnInput,
+      confirmation: createMigrationAdministrationConfirmation('revoke_migration_privileges', migrationRevokeTarget(columnInput)),
+    });
+    const revoke = await context.request('tools/call', { name: 'revoke_migration_privileges', arguments: revokeInput });
+    assert.equal(revoke.result?.isError, undefined);
+    assert.deepEqual(context.executeOptions, {
+      sql: "REVOKE SELECT (`external_id`) ON `app`.`orders` FROM 'migration_executor'@'%'",
+      timeout: 30_000,
+    });
+    assert.deepEqual((revoke.result?.structuredContent as Record<string, unknown>).target, {
+      scope: 'column',
+      schema: 'app',
+      table: 'orders',
+      columns: ['external_id'],
+    });
+    assert.doesNotMatch(JSON.stringify({ grant, revoke, audit: context.auditLines }), /migration_admin@localhost|GRANT|REVOKE/);
+  } finally {
+    await context.application.close();
+  }
 });
 
 test('grants privileges to one existing principal on one existing schema with redacted audit data', async () => {
@@ -200,5 +241,28 @@ test('returns safe denial and unknown-outcome contracts without raw driver text 
     assert.doesNotMatch(JSON.stringify(response), /secret grant details/);
   } finally {
     await unknown.application.close();
+  }
+});
+
+test('returns a deterministic sanitized conflict when a revoke has no matching grant', async () => {
+  const context = await connectedApplication({
+    revokeEnabled: true,
+    execute: () => {
+      throw Object.assign(new Error('There is no such grant defined for secret-principal.'), { code: 'ER_NONEXISTING_GRANT' });
+    },
+  });
+  try {
+    const columnInput = input({ target: { scope: 'column', schema, table: 'orders', columns: ['external_id'] }, privileges: ['select'] });
+    const revokeInput = Object.freeze({
+      ...columnInput,
+      confirmation: createMigrationAdministrationConfirmation('revoke_migration_privileges', migrationRevokeTarget(columnInput)),
+    });
+    const response = await context.request('tools/call', { name: 'revoke_migration_privileges', arguments: revokeInput });
+    assert.equal(response.result?.isError, true);
+    assert.equal((response.result?.structuredContent as Record<string, unknown>).code, 'MYSQL_MIGRATION_ADMIN_CONFLICT');
+    assert.equal(context.executeCalls, 1);
+    assert.doesNotMatch(JSON.stringify(response), /secret-principal|There is no such grant/);
+  } finally {
+    await context.application.close();
   }
 });
