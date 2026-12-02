@@ -104,6 +104,27 @@ export class ConnectionError extends Error {
   }
 }
 
+export type VerifyConfigConnectionCode =
+  'MYSQL_CONNECTION_TLS_FAILED' | 'MYSQL_CONNECTION_AUTHENTICATION_FAILED' | 'MYSQL_CONNECTION_NETWORK_FAILED' | 'MYSQL_CONNECTION_FAILED';
+
+const VERIFY_CONFIG_CONNECTION_MESSAGES: Readonly<Record<VerifyConfigConnectionCode, string>> = Object.freeze({
+  MYSQL_CONNECTION_TLS_FAILED: 'TLS negotiation or verification failed. Verify trusted TLS material and the server identity.',
+  MYSQL_CONNECTION_AUTHENTICATION_FAILED: 'MySQL authentication failed. Verify credentials and server authentication requirements.',
+  MYSQL_CONNECTION_NETWORK_FAILED: 'MySQL network connection failed. Verify reachability and service availability.',
+  MYSQL_CONNECTION_FAILED: 'Unable to connect to MySQL. Check the externally supplied MySQL configuration and network access.',
+});
+
+/** A redacted, stable connectivity diagnostic intended only for `verify-config`. */
+export class VerifyConfigConnectionError extends ConnectionError {
+  readonly code: VerifyConfigConnectionCode;
+
+  constructor(code: VerifyConfigConnectionCode) {
+    super(`[${code}] ${VERIFY_CONFIG_CONNECTION_MESSAGES[code]}`);
+    this.name = 'VerifyConfigConnectionError';
+    this.code = code;
+  }
+}
+
 export class QueryTimeoutError extends ConnectionError {
   readonly code = 'MYSQL_QUERY_TIMEOUT';
 
@@ -176,6 +197,65 @@ export function wasDdlSubmitted(error: unknown): boolean {
 
 const MYSQL_BIGINT_UNSIGNED_MAX = 18446744073709551615n;
 const MYSQL_BIGINT_SIGNED_MIN = -9223372036854775808n;
+
+const VERIFY_CONFIG_TLS_CODES = new Set([
+  'HANDSHAKE_NO_SSL_SUPPORT',
+  'HANDSHAKE_SSL_ERROR',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'ER_SECURE_TRANSPORT_REQUIRED',
+  '3159',
+]);
+
+const VERIFY_CONFIG_AUTHENTICATION_CODES = new Set([
+  'ER_ACCESS_DENIED_ERROR',
+  'ER_DBACCESS_DENIED_ERROR',
+  'ER_NOT_SUPPORTED_AUTH_MODE',
+  'AUTH_SWITCH_PLUGIN_ERROR',
+  '1044',
+  '1045',
+  '1251',
+]);
+
+const VERIFY_CONFIG_NETWORK_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+  'PROTOCOL_CONNECTION_LOST',
+]);
+
+function safeVerifyConfigDriverCodes(error: unknown): readonly string[] {
+  try {
+    if (typeof error !== 'object' || error === null) return [];
+    const codes: string[] = [];
+    for (const key of ['code', 'errno']) {
+      if (!Object.hasOwn(error, key)) continue;
+      const value = (error as Record<string, unknown>)[key];
+      if (typeof value === 'string') codes.push(value);
+      else if (typeof value === 'number' && Number.isSafeInteger(value)) codes.push(String(value));
+    }
+    return codes;
+  } catch {
+    /* safe fallback */
+  }
+  return [];
+}
+
+function verifyConfigConnectionCode(error: unknown): VerifyConfigConnectionCode {
+  const driverCodes = safeVerifyConfigDriverCodes(error);
+  if (driverCodes.some((code) => VERIFY_CONFIG_TLS_CODES.has(code))) return 'MYSQL_CONNECTION_TLS_FAILED';
+  if (driverCodes.some((code) => VERIFY_CONFIG_AUTHENTICATION_CODES.has(code))) return 'MYSQL_CONNECTION_AUTHENTICATION_FAILED';
+  if (driverCodes.some((code) => VERIFY_CONFIG_NETWORK_CODES.has(code))) return 'MYSQL_CONNECTION_NETWORK_FAILED';
+  return 'MYSQL_CONNECTION_FAILED';
+}
 
 function safeDriverCode(error: unknown): string | undefined {
   try {
@@ -1539,8 +1619,8 @@ export async function verifyConnection(pool: Pick<Pool, 'getConnection'>): Promi
 
   try {
     connection = await pool.getConnection();
-  } catch {
-    throw new ConnectionError('Unable to connect to MySQL. Check the externally supplied MySQL configuration and network access.');
+  } catch (error) {
+    throw new VerifyConfigConnectionError(verifyConfigConnectionCode(error));
   }
 
   try {

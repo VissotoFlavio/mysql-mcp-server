@@ -12,6 +12,7 @@ import {
   createCreateMigrationPrincipalStatement,
   createGrantMigrationPrivilegesStatement,
   type ConnectionLayer,
+  VerifyConfigConnectionError,
   wasDmlSubmitted,
   verifyConnection,
 } from '../../src/db/pool.js';
@@ -949,9 +950,64 @@ test('redacts driver errors while keeping the connection failure actionable', as
   await assert.rejects(
     () => verifyConnection(pool as never),
     (error: unknown) => {
-      assert(error instanceof ConnectionError);
+      assert(error instanceof VerifyConfigConnectionError);
+      assert.equal(error.code, 'MYSQL_CONNECTION_FAILED');
       assert.match(error.message, /Unable to connect to MySQL/);
       assert.doesNotMatch(error.message, /untrusted driver error/);
+      return true;
+    },
+  );
+});
+
+test('classifies allowlisted verification failures without exposing driver text', async () => {
+  const secret = 'synthetic://user:password@host/private-driver-detail';
+  for (const [driverError, expectedCode] of [
+    [{ code: 'HANDSHAKE_SSL_ERROR' }, 'MYSQL_CONNECTION_TLS_FAILED'],
+    [{ code: 'unclassified', errno: 1045 }, 'MYSQL_CONNECTION_AUTHENTICATION_FAILED'],
+    [{ code: 'ETIMEDOUT' }, 'MYSQL_CONNECTION_NETWORK_FAILED'],
+  ] as const) {
+    const pool = {
+      async getConnection() {
+        throw Object.assign(new Error(secret), driverError);
+      },
+    };
+
+    await assert.rejects(
+      () => verifyConnection(pool as never),
+      (error: unknown) => {
+        assert(error instanceof VerifyConfigConnectionError);
+        assert.equal(error.code, expectedCode);
+        assert.match(error.message, new RegExp(expectedCode));
+        assert.doesNotMatch(error.message, new RegExp(secret));
+        return true;
+      },
+    );
+  }
+});
+
+test('falls back safely when a hostile verification error cannot be classified', async () => {
+  const secret = 'hostile driver trap secret';
+  const pool = {
+    async getConnection() {
+      return Promise.reject(
+        new Proxy(
+          {},
+          {
+            getOwnPropertyDescriptor() {
+              throw new Error(secret);
+            },
+          },
+        ),
+      );
+    },
+  };
+
+  await assert.rejects(
+    () => verifyConnection(pool as never),
+    (error: unknown) => {
+      assert(error instanceof VerifyConfigConnectionError);
+      assert.equal(error.code, 'MYSQL_CONNECTION_FAILED');
+      assert.doesNotMatch(error.message, new RegExp(secret));
       return true;
     },
   );
