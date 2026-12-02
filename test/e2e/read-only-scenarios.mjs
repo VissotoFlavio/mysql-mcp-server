@@ -1,5 +1,11 @@
+import { runE2ePhase } from './run.mjs';
+
 function scenarioFailure() {
   return new Error('The read-only E2E scenario did not satisfy its expected sanitized contract.');
+}
+
+function readOnlyStep(label, run) {
+  return runE2ePhase(`read-only ${label}`, run);
 }
 
 function record(value) {
@@ -28,99 +34,141 @@ function matchingMetadata(payload, predicate) {
   return Array.isArray(payload.metadata) && payload.metadata.some((entry) => record(entry) && predicate(entry));
 }
 
-function expectSanitizedError(response, expected, forbidden) {
+function isProbeValue(value) {
+  return value === 1 || value === '1';
+}
+
+function expectSanitizedError(response, expected, code, forbidden) {
   const text = toolText(response);
-  if (response.isError !== true || text !== expected || text.includes(forbidden)) throw scenarioFailure();
+  if (
+    response.isError !== true ||
+    text !== expected ||
+    text.includes(forbidden) ||
+    !record(response.structuredContent) ||
+    response.structuredContent.code !== code ||
+    response.structuredContent.message !== expected
+  )
+    throw scenarioFailure();
 }
 
 export async function runReadOnlyScenarios(harness) {
-  await harness.prepareReadOnlyFixtures();
-  await harness.assertTableExists(harness.fixtures.tables.records);
-  await harness.assertTableExists(harness.fixtures.tables.relations);
+  const reader = await readOnlyStep('fixture setup', async () => {
+    await harness.prepareReadOnlyFixtures();
+    await harness.assertTableExists(harness.fixtures.tables.records);
+    await harness.assertTableExists(harness.fixtures.tables.relations);
+    return harness.client(harness.fixtures.profiles.reader);
+  });
 
-  const reader = await harness.client(harness.fixtures.profiles.reader);
-  const schemas = successPayload(await reader.callTool('list_accessible_schemas', {}));
-  if (!matchingMetadata(schemas, (entry) => entry.schemaName === harness.fixtures.database)) throw scenarioFailure();
+  await readOnlyStep('metadata discovery', async () => {
+    const schemas = successPayload(await reader.callTool('list_accessible_schemas', {}));
+    if (!matchingMetadata(schemas, (entry) => entry.schemaName === harness.fixtures.database)) throw scenarioFailure();
 
-  const tables = successPayload(await reader.callTool('list_accessible_tables', { schema: harness.fixtures.database }));
-  if (
-    !matchingMetadata(tables, (entry) => entry.tableName === harness.fixtures.tables.records) ||
-    !matchingMetadata(tables, (entry) => entry.tableName === harness.fixtures.tables.relations)
-  ) {
-    throw scenarioFailure();
-  }
+    const tables = successPayload(await reader.callTool('list_accessible_tables', { schema: harness.fixtures.database }));
+    if (
+      !matchingMetadata(tables, (entry) => entry.tableName === harness.fixtures.tables.records) ||
+      !matchingMetadata(tables, (entry) => entry.tableName === harness.fixtures.tables.relations)
+    ) {
+      throw scenarioFailure();
+    }
+  });
 
-  const description = successPayload(
-    await reader.callTool('describe_table', {
-      schema: harness.fixtures.database,
-      table: harness.fixtures.tables.records,
-    }),
-  );
-  if (
-    !record(description.table) ||
-    description.table.tableName !== harness.fixtures.tables.records ||
-    !Array.isArray(description.columns) ||
-    description.columns.length !== 2
-  ) {
-    throw scenarioFailure();
-  }
+  await readOnlyStep('table description', async () => {
+    const description = successPayload(
+      await reader.callTool('describe_table', {
+        schema: harness.fixtures.database,
+        table: harness.fixtures.tables.records,
+      }),
+    );
+    if (
+      !record(description.table) ||
+      description.table.tableName !== harness.fixtures.tables.records ||
+      !Array.isArray(description.columns) ||
+      description.columns.length !== 2
+    ) {
+      throw scenarioFailure();
+    }
+  });
 
-  const relations = successPayload(
-    await reader.callTool('inspect_table_relations', {
-      schema: harness.fixtures.database,
-      table: harness.fixtures.tables.records,
-    }),
-  );
-  if (!Array.isArray(relations.foreignKeys) || relations.foreignKeys.length !== 1) throw scenarioFailure();
+  await readOnlyStep('relation inspection', async () => {
+    const relations = successPayload(
+      await reader.callTool('inspect_table_relations', {
+        schema: harness.fixtures.database,
+        table: harness.fixtures.tables.records,
+      }),
+    );
+    if (!Array.isArray(relations.foreignKeys) || relations.foreignKeys.length !== 1) throw scenarioFailure();
+  });
 
-  const query = successPayload(
-    await reader.callTool('execute_read_only_query', {
-      sql: `SELECT record_id FROM \`${harness.fixtures.tables.records}\` WHERE record_id = ? LIMIT 1`,
-      parameters: [1],
-    }),
-  );
-  if (!Array.isArray(query.columns) || query.columns.length !== 1 || !Array.isArray(query.rows) || query.rows.length !== 1) throw scenarioFailure();
+  await readOnlyStep('bounded query', async () => {
+    const query = successPayload(
+      await reader.callTool('execute_read_only_query', {
+        sql: `SELECT record_id FROM \`${harness.fixtures.tables.records}\` WHERE record_id = ? LIMIT 1`,
+        parameters: [1],
+      }),
+    );
+    if (!Array.isArray(query.columns) || query.columns.length !== 1 || !Array.isArray(query.rows) || query.rows.length !== 1) throw scenarioFailure();
+  });
 
-  const plan = successPayload(
-    await reader.callTool('explain_read_only_query', {
-      sql: `SELECT record_id FROM \`${harness.fixtures.tables.records}\` WHERE record_id = ? LIMIT 1`,
-      parameters: [1],
-    }),
-  );
-  if (!Array.isArray(plan.columns) || !Array.isArray(plan.rows) || plan.rows.length === 0) throw scenarioFailure();
+  await readOnlyStep('constant query', async () => {
+    const probe = successPayload(
+      await reader.callTool('execute_read_only_query', {
+        sql: 'SELECT 1 AS probe',
+        parameters: [],
+      }),
+    );
+    if (!Array.isArray(probe.rows) || probe.rows.length !== 1 || !isProbeValue(probe.rows[0]?.probe)) throw scenarioFailure();
+  });
 
-  expectSanitizedError(
-    await reader.callTool('execute_read_only_query', {
-      sql: `DELETE FROM \`${harness.fixtures.tables.records}\``,
-      parameters: [],
-    }),
-    'The query must be a single approved read-only SELECT statement.',
-    harness.fixtures.tables.records,
-  );
-  expectSanitizedError(
-    await reader.callTool('explain_read_only_query', {
-      sql: `DELETE FROM \`${harness.fixtures.tables.records}\``,
-      parameters: [],
-    }),
-    'The query must be a single approved read-only SELECT statement.',
-    harness.fixtures.tables.records,
-  );
+  await readOnlyStep('bounded explain', async () => {
+    const plan = successPayload(
+      await reader.callTool('explain_read_only_query', {
+        sql: `SELECT record_id FROM \`${harness.fixtures.tables.records}\` WHERE record_id = ? LIMIT 1`,
+        parameters: [1],
+      }),
+    );
+    if (!Array.isArray(plan.columns) || !Array.isArray(plan.rows) || plan.rows.length === 0) throw scenarioFailure();
+  });
 
-  const missingTable = 'mcp_e2e_unavailable';
-  expectSanitizedError(
-    await reader.callTool('execute_read_only_query', {
-      sql: `SELECT record_id FROM \`${missingTable}\` LIMIT 1`,
-      parameters: [],
-    }),
-    'Unable to execute the query. Verify the configured MySQL connection and query parameters.',
-    missingTable,
-  );
-  expectSanitizedError(
-    await reader.callTool('explain_read_only_query', {
-      sql: `SELECT record_id FROM \`${missingTable}\` LIMIT 1`,
-      parameters: [],
-    }),
-    'Unable to explain the query. Verify the configured MySQL connection and query parameters.',
-    missingTable,
-  );
+  await readOnlyStep('write rejection', async () => {
+    expectSanitizedError(
+      await reader.callTool('execute_read_only_query', {
+        sql: `DELETE FROM \`${harness.fixtures.tables.records}\``,
+        parameters: [],
+      }),
+      'The query must be a single approved read-only SELECT statement.',
+      'MYSQL_QUERY_POLICY_REJECTED',
+      harness.fixtures.tables.records,
+    );
+    expectSanitizedError(
+      await reader.callTool('explain_read_only_query', {
+        sql: `DELETE FROM \`${harness.fixtures.tables.records}\``,
+        parameters: [],
+      }),
+      'The query must be a single approved read-only SELECT statement.',
+      'MYSQL_QUERY_POLICY_REJECTED',
+      harness.fixtures.tables.records,
+    );
+  });
+
+  await readOnlyStep('execution failure', async () => {
+    const missingTable = 'mcp_e2e_unavailable';
+    expectSanitizedError(
+      await reader.callTool('execute_read_only_query', {
+        sql: `SELECT record_id FROM \`${missingTable}\` LIMIT 1`,
+        parameters: [],
+      }),
+      'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.',
+      'MYSQL_QUERY_EXECUTION_FAILED',
+      missingTable,
+    );
+    expectSanitizedError(
+      await reader.callTool('explain_read_only_query', {
+        sql: `SELECT record_id FROM \`${missingTable}\` LIMIT 1`,
+        parameters: [],
+      }),
+      'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.',
+      'MYSQL_QUERY_EXECUTION_FAILED',
+      missingTable,
+    );
+  });
 }

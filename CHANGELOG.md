@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.24.0 - 2026-12-02
+
+- [#272 — fix: normalize MySQL binary-log boolean metadata](https://github.com/VissotoFlavio/mysql-mcp-server/issues/272): accepts only the native, numeric, and textual MySQL boolean representations for the two safe binary-log prerequisite variables while retaining fail-closed handling for all other values.
+
+- [#261 — feat: add bounded binary-log trigger prerequisite control](https://github.com/VissotoFlavio/mysql-mcp-server/issues/261): adds independently enabled inspection and confirmed, preflighted, verified transitions for only `log_bin_trust_function_creators`.
+
+- [#260 — feat: add column-scoped migration privileges and revocation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/260): extends structured migration grants to existing column sets and adds independently enabled, confirmed, audited, redacted privilege revocation at schema, table, and column scope.
+
+- [#262 — fix: clarify bounded read-only query diagnostics](https://github.com/VissotoFlavio/mysql-mcp-server/issues/262): accepts source-free single-row projections, preserves literal result limits for data-source queries, and returns stable sanitized policy, limit, authorization, connection, timeout, response-size, and execution diagnostics.
+
 ## 0.23.0 - 2026-12-02
 
 - [#252 — cover TLS migration bootstrap in disposable E2E](https://github.com/VissotoFlavio/mysql-mcp-server/issues/252): requires verified TLS in the disposable MySQL runtime and verifies a `caching_sha2_password` migration principal through real MCP and CLI paths.

@@ -7,10 +7,11 @@ import type { RowDataPacket } from 'mysql2';
 import mysql from 'mysql2/promise';
 
 import { loadConnectionConfig } from '../../src/config.js';
-import { migrationGrantTarget } from '../../src/db/migration-grant-metadata.js';
+import { migrationGrantTarget, migrationRevokeTarget } from '../../src/db/migration-grant-metadata.js';
 import { createMigrationAdministrationConfirmation } from '../../src/migration-administration.js';
 import { createMcpApplication } from '../../src/server.js';
 import { normalizeGrantMigrationPrivilegesInput } from '../../src/tools/grant-migration-privileges-input.js';
+import { normalizeRevokeMigrationPrivilegesInput } from '../../src/tools/revoke-migration-privileges-input.js';
 
 const confirmationRequired = 'isolated-migration-grant-create-revoke-drop';
 const schema = process.env.MYSQL_MIGRATION_GRANT_INTEGRATION_SCHEMA;
@@ -20,7 +21,8 @@ const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
   process.env.MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_INTEGRATION_TEST === 'true' &&
   process.env.MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_INTEGRATION_CONFIRM === confirmationRequired &&
-  process.env.MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED === 'true';
+  process.env.MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED === 'true' &&
+  process.env.MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED === 'true';
 
 interface JsonRpcResponse {
   readonly result?: Record<string, unknown>;
@@ -54,6 +56,8 @@ test('runs grant_migration_privileges only for fresh isolated disposable schema 
   assert.equal(validIntegrationSchema(schema), true);
   assert.equal(validIntegrationPrincipal(user, host), true);
   if (schema === undefined || user === undefined || host === undefined) throw new Error('Required integration configuration is unavailable.');
+  const table = 'mcp_migration_test_column_privileges';
+  const principalPassword = randomUUID();
 
   const connectionConfig = loadConnectionConfig();
   const setup = await mysql.createConnection({
@@ -79,7 +83,8 @@ test('runs grant_migration_privileges only for fresh isolated disposable schema 
     assert.deepEqual(principals, [], 'the disposable principal must be absent before the integration test');
     await setup.query(`CREATE SCHEMA ${quotedIdentifier(schema)}`);
     createdSchema = true;
-    await setup.execute(`CREATE USER ${accountSql(user)}@${accountSql(host)} IDENTIFIED BY ?`, [randomUUID()]);
+    await setup.query(`CREATE TABLE ${quotedIdentifier(schema)}.${quotedIdentifier(table)} (allowed_value INT NOT NULL, denied_value INT NOT NULL)`);
+    await setup.execute(`CREATE USER ${accountSql(user)}@${accountSql(host)} IDENTIFIED BY ?`, [principalPassword]);
     createdPrincipal = true;
   } catch (error) {
     const cleanup = await mysql.createConnection({
@@ -134,7 +139,7 @@ test('runs grant_migration_privileges only for fresh isolated disposable schema 
       user,
       host,
       privileges: ['SELECT'],
-      target: { scope: 'schema', schema },
+      target: { scope: 'column', schema, table, columns: ['allowed_value'] },
       confirmation: 'placeholder',
     });
     const response = await request('tools/call', {
@@ -145,7 +150,44 @@ test('runs grant_migration_privileges only for fresh isolated disposable schema 
       },
     });
     assert.equal(response.result?.isError, undefined);
-    assert.deepEqual((response.result?.structuredContent as { target?: unknown }).target, { scope: 'schema', schema });
+    assert.deepEqual((response.result?.structuredContent as { target?: unknown }).target, {
+      scope: 'column',
+      schema,
+      table,
+      columns: ['allowed_value'],
+    });
+
+    const executor = await mysql.createConnection({
+      host: connectionConfig.host,
+      port: connectionConfig.port,
+      database: schema,
+      user,
+      password: principalPassword,
+      ssl: connectionConfig.tls ? { ...connectionConfig.tls } : undefined,
+    });
+    try {
+      await executor.query(`SELECT allowed_value FROM ${quotedIdentifier(table)} LIMIT 1`);
+      await assert.rejects(() => executor.query(`SELECT denied_value FROM ${quotedIdentifier(table)} LIMIT 1`));
+
+      const revoke = normalizeRevokeMigrationPrivilegesInput({
+        user,
+        host,
+        privileges: ['SELECT'],
+        target: { scope: 'column', schema, table, columns: ['allowed_value'] },
+        confirmation: 'placeholder',
+      });
+      const revokeResponse = await request('tools/call', {
+        name: 'revoke_migration_privileges',
+        arguments: {
+          ...revoke,
+          confirmation: createMigrationAdministrationConfirmation('revoke_migration_privileges', migrationRevokeTarget(revoke)),
+        },
+      });
+      assert.equal(revokeResponse.result?.isError, undefined);
+      await assert.rejects(() => executor.query(`SELECT allowed_value FROM ${quotedIdentifier(table)} LIMIT 1`));
+    } finally {
+      await executor.end();
+    }
   } finally {
     try {
       await application.close();

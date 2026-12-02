@@ -4,7 +4,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import type { FieldPacket, RowDataPacket } from 'mysql2';
 import mysql from 'mysql2/promise';
 
-import { QueryTimeoutError, type ConnectionLayer } from '../db/pool.js';
+import { QueryTimeoutError, ReadOnlyQueryError, type ConnectionLayer } from '../db/pool.js';
 import { assertBoundedSelectSql, SqlPolicyError } from '../db/sql-policy.js';
 
 export const MAX_QUERY_RESULTS = 100;
@@ -19,13 +19,22 @@ type QueryInput = Readonly<{ sql: string; parameters: readonly QueryValue[] }>;
 type QueryColumn = Readonly<{ name: string; type: string | null }>;
 type QueryRow = Readonly<Record<string, QueryValue>>;
 type QueryResult = Readonly<{ columns: readonly QueryColumn[]; rows: readonly QueryRow[] }>;
+type QueryErrorCode =
+  | 'MYSQL_QUERY_POLICY_REJECTED'
+  | 'MYSQL_QUERY_LIMIT_REQUIRED'
+  | 'MYSQL_QUERY_LIMIT_INVALID'
+  | 'MYSQL_QUERY_RESPONSE_TOO_LARGE'
+  | 'MYSQL_QUERY_TIMEOUT'
+  | 'MYSQL_QUERY_AUTHORIZATION_DENIED'
+  | 'MYSQL_QUERY_CONNECTION_FAILED'
+  | 'MYSQL_QUERY_EXECUTION_FAILED';
+type QueryError = Readonly<{ code: QueryErrorCode; message: string }>;
 type BoundedSelectToolMode = 'execute' | 'explain';
 type BoundedSelectToolDefinition = Readonly<{
   name: string;
   title: string;
   description: string;
   mode: BoundedSelectToolMode;
-  executionFailureMessage: string;
 }>;
 
 class QueryResponseLimitError extends Error {
@@ -53,13 +62,13 @@ const queryInputSchema: StandardSchemaWithJSON<QueryInput> = {
   },
 };
 
-const queryOutputSchema: StandardSchemaWithJSON<QueryResult> = {
+const queryOutputSchema: StandardSchemaWithJSON<QueryResult | QueryError> = {
   '~standard': {
     version: 1,
     vendor: 'mysql-mcp-server',
     validate(value: unknown) {
-      if (!isQueryResult(value)) {
-        return { issues: [{ message: 'query result must contain bounded column metadata and JSON-compatible rows' }] };
+      if (!isQueryResult(value) && !isQueryError(value)) {
+        return { issues: [{ message: 'query output must be a bounded result or stable diagnostic' }] };
       }
 
       return { value };
@@ -113,6 +122,28 @@ function isQueryResult(value: unknown): value is QueryResult {
   );
 }
 
+function isQueryError(value: unknown): value is QueryError {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const error = value as Record<string, unknown>;
+  return (
+    Object.keys(error).length === 2 &&
+    typeof error.code === 'string' &&
+    typeof error.message === 'string' &&
+    QUERY_ERROR_CODES.has(error.code as QueryErrorCode)
+  );
+}
+
+const QUERY_ERROR_CODES = new Set<QueryErrorCode>([
+  'MYSQL_QUERY_POLICY_REJECTED',
+  'MYSQL_QUERY_LIMIT_REQUIRED',
+  'MYSQL_QUERY_LIMIT_INVALID',
+  'MYSQL_QUERY_RESPONSE_TOO_LARGE',
+  'MYSQL_QUERY_TIMEOUT',
+  'MYSQL_QUERY_AUTHORIZATION_DENIED',
+  'MYSQL_QUERY_CONNECTION_FAILED',
+  'MYSQL_QUERY_EXECUTION_FAILED',
+]);
+
 function isQueryColumn(value: unknown): value is QueryColumn {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
@@ -149,7 +180,7 @@ function queryOutputJsonSchema(): Record<string, unknown> {
     anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }],
   };
 
-  return {
+  const result = {
     type: 'object',
     additionalProperties: false,
     required: ['columns', 'rows'],
@@ -177,6 +208,18 @@ function queryOutputJsonSchema(): Record<string, unknown> {
       },
     },
   };
+
+  const error = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['code', 'message'],
+    properties: {
+      code: { enum: Array.from(QUERY_ERROR_CODES) },
+      message: { type: 'string' },
+    },
+  };
+
+  return { oneOf: [result, error] };
 }
 
 function toQueryValue(value: unknown): QueryValue {
@@ -233,9 +276,10 @@ function serializeQueryResult(result: QueryResult): string {
   return serialized;
 }
 
-function errorResult(message: string) {
+function errorResult(error: QueryError) {
   return {
-    content: [{ type: 'text' as const, text: message }],
+    content: [{ type: 'text' as const, text: error.message }],
+    structuredContent: error,
     isError: true,
   };
 }
@@ -244,6 +288,66 @@ function queryResult(result: QueryResult, serialized: string) {
   return {
     content: [{ type: 'text' as const, text: serialized }],
     structuredContent: result,
+  };
+}
+
+function queryError(error: unknown): QueryError {
+  if (error instanceof SqlPolicyError) {
+    if (error.code === 'MYSQL_QUERY_LIMIT_REQUIRED') {
+      return {
+        code: error.code,
+        message: 'A literal LIMIT of at most 100 rows is required when the SELECT reads from a data source.',
+      };
+    }
+
+    if (error.code === 'MYSQL_QUERY_LIMIT_INVALID') {
+      return { code: error.code, message: 'The query LIMIT must be a literal integer between 0 and 100.' };
+    }
+
+    return {
+      code: 'MYSQL_QUERY_POLICY_REJECTED',
+      message: 'The query must be a single approved read-only SELECT statement.',
+    };
+  }
+
+  if (error instanceof QueryResponseLimitError) {
+    return {
+      code: 'MYSQL_QUERY_RESPONSE_TOO_LARGE',
+      message: 'The query result exceeds the 512 KiB response limit. Refine the query and try again.',
+    };
+  }
+
+  if (error instanceof QueryTimeoutError) {
+    return {
+      code: 'MYSQL_QUERY_TIMEOUT',
+      message: 'The query timed out. Reduce the result size or simplify the query and try again.',
+    };
+  }
+
+  if (error instanceof ReadOnlyQueryError) {
+    if (error.code === 'MYSQL_QUERY_AUTHORIZATION_DENIED') {
+      return {
+        code: error.code,
+        message: 'MySQL denied access to the read-only query. Verify the configured account privileges.',
+      };
+    }
+
+    if (error.code === 'MYSQL_QUERY_CONNECTION_FAILED') {
+      return {
+        code: error.code,
+        message: 'The MySQL connection failed while executing the read-only query. Verify reachability and service availability.',
+      };
+    }
+
+    return {
+      code: 'MYSQL_QUERY_EXECUTION_FAILED',
+      message: 'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.',
+    };
+  }
+
+  return {
+    code: 'MYSQL_QUERY_EXECUTION_FAILED',
+    message: 'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.',
   };
 }
 
@@ -265,19 +369,7 @@ export function registerBoundedSelectTool(server: McpServer, mysql: ConnectionLa
         const result = toQueryResult(rows, fields);
         return queryResult(result, serializeQueryResult(result));
       } catch (error) {
-        if (error instanceof SqlPolicyError) {
-          return errorResult('The query must be a single approved read-only SELECT statement.');
-        }
-
-        if (error instanceof QueryResponseLimitError) {
-          return errorResult('The query result exceeds the 512 KiB response limit. Refine the query and try again.');
-        }
-
-        if (error instanceof QueryTimeoutError) {
-          return errorResult('The query timed out. Reduce the result size or simplify the query and try again.');
-        }
-
-        return errorResult(definition.executionFailureMessage);
+        return errorResult(queryError(error));
       }
     },
   );
@@ -290,6 +382,5 @@ export function registerReadOnlyQueryTool(server: McpServer, mysql: ConnectionLa
     description:
       'Executes one approved SELECT query with driver-bound parameters, a configured timeout, and bounded results. This tool is read-only.',
     mode: 'execute',
-    executionFailureMessage: 'Unable to execute the query. Verify the configured MySQL connection and query parameters.',
   });
 }

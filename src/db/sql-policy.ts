@@ -14,12 +14,15 @@ import { MAX_CREATE_VIEW_COLUMNS } from '../tools/create-view-input.js';
 const { Parser } = sqlParser;
 const parser = new Parser();
 
-export class SqlPolicyError extends Error {
-  readonly code = 'MYSQL_SQL_NOT_READ_ONLY';
+export type SqlPolicyErrorCode = 'MYSQL_SQL_NOT_READ_ONLY' | 'MYSQL_QUERY_LIMIT_REQUIRED' | 'MYSQL_QUERY_LIMIT_INVALID';
 
-  constructor() {
+export class SqlPolicyError extends Error {
+  readonly code: SqlPolicyErrorCode;
+
+  constructor(code: SqlPolicyErrorCode = 'MYSQL_SQL_NOT_READ_ONLY') {
     super('Only one read-only SQL statement is allowed.');
     this.name = 'SqlPolicyError';
+    this.code = code;
   }
 }
 
@@ -605,7 +608,7 @@ export function assertAlterTableAddForeignKeySql(sql: string): void {
 
 function assertBoundedLimit(limit: unknown, maximumRows: number): void {
   if (!isAstNode(limit) || !Array.isArray(limit.value) || limit.value.length === 0) {
-    throw new SqlPolicyError();
+    throw new SqlPolicyError('MYSQL_QUERY_LIMIT_REQUIRED');
   }
 
   const values = limit.value;
@@ -619,8 +622,12 @@ function assertBoundedLimit(limit: unknown, maximumRows: number): void {
     rowCount.value < 0 ||
     rowCount.value > maximumRows
   ) {
-    throw new SqlPolicyError();
+    throw new SqlPolicyError('MYSQL_QUERY_LIMIT_INVALID');
   }
+}
+
+function isSingleRowProjection(select: AstNode): boolean {
+  return select.with === null && select.from === null && select.limit === null && select._next === undefined && select.set_op === undefined;
 }
 
 export function assertBoundedSelectSql(sql: string, maximumRows: number): void {
@@ -633,11 +640,8 @@ export function assertBoundedSelectSql(sql: string, maximumRows: number): void {
     throw new SqlPolicyError();
   }
 
-  try {
-    assertBoundedLimit(statement.limit, maximumRows);
-  } catch {
-    throw new SqlPolicyError();
-  }
+  if (isSingleRowProjection(statement)) return;
+  assertBoundedLimit(statement.limit, maximumRows);
 }
 
 /** Defense in depth for the one prepared CREATE USER form minted by the migration-administration capability. */
@@ -683,16 +687,32 @@ export function assertCreateAppendOnlyTriggerSql(sql: string): void {
     throw new MigrationAdministrationPolicyError();
 }
 
-/** Defense in depth for one internally minted, schema- or table-scoped GRANT statement. */
-export function assertGrantMigrationPrivilegesSql(sql: string): void {
+function assertMigrationPrivilegesSql(sql: string, verb: 'GRANT' | 'REVOKE', preposition: 'TO' | 'FROM'): void {
   const privilege = '[A-Z][A-Z_]*(?: [A-Z][A-Z_]*)*';
   const identifier = '`[A-Za-z_][A-Za-z0-9_$]{0,63}`';
+  const columnPrivilege = `${privilege} \\(${identifier}(?:, ${identifier})*\\)`;
   if (
     typeof sql !== 'string' ||
     !new RegExp(
-      `^GRANT ${privilege}(?:, ${privilege})* ON ${identifier}(?:\\.${identifier}|\\.\\*) TO '[A-Za-z0-9][A-Za-z0-9._$-]{0,31}'@'[A-Za-z0-9%_][A-Za-z0-9.%_:-]{0,254}'$`,
+      `^${verb} (?:${privilege}|${columnPrivilege})(?:, (?:${privilege}|${columnPrivilege}))* ON ${identifier}(?:\\.${identifier}|\\.\\*) ${preposition} '[A-Za-z0-9][A-Za-z0-9._$-]{0,31}'@'[A-Za-z0-9%_][A-Za-z0-9.%_:-]{0,254}'$`,
       'u',
     ).test(sql)
   )
+    throw new MigrationAdministrationPolicyError();
+}
+
+/** Defense in depth for one internally minted schema-, table-, or column-scoped GRANT statement. */
+export function assertGrantMigrationPrivilegesSql(sql: string): void {
+  assertMigrationPrivilegesSql(sql, 'GRANT', 'TO');
+}
+
+/** Defense in depth for one internally minted schema-, table-, or column-scoped REVOKE statement. */
+export function assertRevokeMigrationPrivilegesSql(sql: string): void {
+  assertMigrationPrivilegesSql(sql, 'REVOKE', 'FROM');
+}
+
+/** Defense in depth for the sole mutable binary-log prerequisite statement. */
+export function assertSetBinaryLogTrustSql(sql: string): void {
+  if (sql !== 'SET GLOBAL log_bin_trust_function_creators = 0' && sql !== 'SET GLOBAL log_bin_trust_function_creators = 1')
     throw new MigrationAdministrationPolicyError();
 }

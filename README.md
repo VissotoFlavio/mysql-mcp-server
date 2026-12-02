@@ -10,7 +10,7 @@ All current structured DML and DDL tools are advertised at startup. There are no
 
 MySQL is the authorization boundary. The configured account must have the appropriate privileges; the existing MCP surface never grants, elevates, or changes those permissions. It continues to validate identifiers, bound input and output, validate relevant metadata, audit mutations, and avoid automatic retry after an uncertain write.
 
-The package includes three disabled-by-default migration-administration tools: `create_migration_principal` creates one absent account from a local credential reference, `grant_migration_privileges` grants structurally valid MySQL privilege names on one existing schema or table, and `create_append_only_trigger` creates one fully declarative row-level trigger with a canonical `INSERT` body. Their dedicated opt-ins, confirmations and redacted-audit contracts are documented in [configuration](docs/configuration.md).
+The package includes six disabled-by-default migration-administration tools: `create_migration_principal` creates one absent account from a local credential reference, `grant_migration_privileges` grants structurally valid MySQL privilege names on one existing schema, table, or column set, `revoke_migration_privileges` removes one explicit privilege set at that same exact scope, `inspect_binary_log_trust` reports the safe binary-log prerequisite booleans, `set_binary_log_trust` transitions only `log_bin_trust_function_creators` after preflight and confirmation, and `create_append_only_trigger` creates one fully declarative row-level trigger with a canonical `INSERT` body. Their dedicated opt-ins, confirmations and redacted-audit contracts are documented in [configuration](docs/configuration.md).
 
 For example:
 
@@ -22,6 +22,9 @@ For example:
 - `drop_schema`: `{ schema, reason }`
 - `create_migration_principal`: `{ user, host, credentialReference, confirmation }` when its dedicated opt-in is enabled
 - `grant_migration_privileges`: `{ user, host, privileges, target, confirmation }` when its dedicated opt-in is enabled
+- `revoke_migration_privileges`: `{ user, host, privileges, target, confirmation }` when its dedicated opt-in is enabled
+- `inspect_binary_log_trust`: `{}` when the binary-log prerequisite capability is enabled
+- `set_binary_log_trust`: `{ expectedEnabled, enabled, confirmation }` when the binary-log prerequisite capability is enabled
 - `create_append_only_trigger`: `{ trigger, timing, event, source, destination, mappings, confirmation }` when its dedicated opt-in is enabled
 
 Preview tools remain read-only helpers, but do not issue execution tokens and are not required before update or delete.

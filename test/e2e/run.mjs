@@ -56,7 +56,14 @@ export const E2E_FIXTURES = Object.freeze({
   }),
 });
 
-const migrationToolNames = Object.freeze(['create_migration_principal', 'grant_migration_privileges', 'create_append_only_trigger']);
+const migrationToolNames = Object.freeze([
+  'create_migration_principal',
+  'grant_migration_privileges',
+  'revoke_migration_privileges',
+  'inspect_binary_log_trust',
+  'set_binary_log_trust',
+  'create_append_only_trigger',
+]);
 const mcpProfileNames = Object.freeze([
   E2E_FIXTURES.profiles.reader,
   E2E_FIXTURES.profiles.writer,
@@ -169,6 +176,8 @@ function serverEnvironment(configPath, profile, secrets) {
       MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED: 'true',
+      MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED: 'true',
+      MYSQL_MIGRATION_ADMIN_BINARY_LOG_TRUST_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES: JSON.stringify({
         migration_executor: { passwordEnv: 'MYSQL_E2E_MIGRATION_EXECUTOR_PASSWORD' },
       }),

@@ -44,7 +44,13 @@ function validTarget(value: unknown): value is MigrationGrantTarget {
   return (
     record(value) &&
     ((Object.keys(value).length === 2 && value.scope === 'schema' && typeof value.schema === 'string') ||
-      (Object.keys(value).length === 3 && value.scope === 'table' && typeof value.schema === 'string' && typeof value.table === 'string'))
+      (Object.keys(value).length === 3 && value.scope === 'table' && typeof value.schema === 'string' && typeof value.table === 'string') ||
+      (Object.keys(value).length === 4 &&
+        value.scope === 'column' &&
+        typeof value.schema === 'string' &&
+        typeof value.table === 'string' &&
+        Array.isArray(value.columns) &&
+        value.columns.every((column) => typeof column === 'string')))
   );
 }
 
@@ -109,6 +115,17 @@ export function grantMigrationPrivilegesOutputJsonSchema(): Record<string, unkno
               {
                 type: 'object',
                 additionalProperties: false,
+                required: ['scope', 'schema', 'table', 'columns'],
+                properties: {
+                  scope: { const: 'column' },
+                  schema: { type: 'string' },
+                  table: { type: 'string' },
+                  columns: { type: 'array', minItems: 1, items: { type: 'string' } },
+                },
+              },
+              {
+                type: 'object',
+                additionalProperties: false,
                 required: ['scope', 'schema', 'table'],
                 properties: { scope: { const: 'table' }, schema: { type: 'string' }, table: { type: 'string' } },
               },
@@ -153,7 +170,7 @@ function errorResult(error: unknown) {
   return { content: [{ type: 'text' as const, text: outcome.message }], structuredContent, isError: true };
 }
 
-/** Registers the opt-in, schema- or table-scoped structured GRANT tool. */
+/** Registers the opt-in, schema-, table-, or column-scoped structured GRANT tool. */
 export function registerGrantMigrationPrivilegesTool(
   server: McpServer,
   mysql: ConnectionLayerBundle,
@@ -162,9 +179,9 @@ export function registerGrantMigrationPrivilegesTool(
   server.registerTool(
     'grant_migration_privileges',
     {
-      title: 'Grant migration privileges on one schema or table',
+      title: 'Grant migration privileges on one schema, table, or column set',
       description:
-        'Grants structurally valid MySQL privilege names to one existing account on one existing schema or table. MySQL determines privilege applicability and authorization. The tool accepts no raw SQL and returns no raw driver messages.',
+        'Grants structurally valid MySQL privilege names to one existing account on one existing schema, table, or column set. MySQL determines privilege applicability and authorization. The tool accepts no raw SQL and returns no raw driver messages.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
