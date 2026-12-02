@@ -6,6 +6,7 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import { toSafeDmlOutcome } from '../../src/db/dml-audit.js';
 import {
   ConnectionError,
+  ReadOnlyQueryError,
   createAuditedDmlStatement,
   createCreateAppendOnlyTriggerStatement,
   createConnectionLayer,
@@ -525,7 +526,8 @@ test('redacts driver query errors', async () => {
   await assert.rejects(
     () => layer.query({ sql: 'SELECT 1', timeout: 30_000 }),
     (error: unknown) => {
-      assert(error instanceof ConnectionError);
+      assert(error instanceof ReadOnlyQueryError);
+      assert.equal(error.code, 'MYSQL_QUERY_EXECUTION_FAILED');
       assert.equal(error.message, 'Unable to execute the read-only query.');
       assert.doesNotMatch(error.message, /secret|driver details/);
       return true;
