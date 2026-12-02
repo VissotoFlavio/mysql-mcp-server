@@ -14,6 +14,7 @@ export type ReadFile = (path: string, encoding: BufferEncoding) => string;
 
 export interface TlsConfig {
   readonly rejectUnauthorized: boolean;
+  readonly verifyIdentity: boolean;
   readonly ca?: string;
   readonly cert?: string;
   readonly key?: string;
@@ -162,12 +163,19 @@ function loadTlsConfig(environment: Environment, readFile: ReadFile): TlsConfig 
     throw configurationError('MYSQL_TLS must be true when TLS certificate file variables are provided.');
   }
 
+  const hasClientCertificate = providedCertificates.some((certificate) => certificate.driverName === 'cert');
+  const hasClientKey = providedCertificates.some((certificate) => certificate.driverName === 'key');
+  if (hasClientCertificate !== hasClientKey) {
+    throw configurationError('MYSQL_TLS_CERT_FILE and MYSQL_TLS_KEY_FILE must be provided together.');
+  }
+
   if (!enabled) {
     return undefined;
   }
 
-  const tls: { rejectUnauthorized: boolean; ca?: string; cert?: string; key?: string } = {
+  const tls: { rejectUnauthorized: boolean; verifyIdentity: boolean; ca?: string; cert?: string; key?: string } = {
     rejectUnauthorized: true,
+    verifyIdentity: true,
   };
 
   for (const certificate of providedCertificates) {

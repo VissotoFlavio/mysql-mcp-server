@@ -70,6 +70,40 @@ test('creates a bounded pool with secure driver options', async () => {
   await layer.close();
 });
 
+test('passes immutable verified TLS options to the driver', async () => {
+  let suppliedOptions: Record<string, unknown> | undefined;
+  const layer = createConnectionLayer({
+    environment: validEnvironment({
+      MYSQL_TLS: 'true',
+      MYSQL_TLS_CA_FILE: 'synthetic-ca.pem',
+      MYSQL_TLS_CERT_FILE: 'synthetic-client-cert.pem',
+      MYSQL_TLS_KEY_FILE: 'synthetic-client-key.pem',
+    }),
+    readFile: (path) => `certificate:${path}`,
+    driver: {
+      createPool(options: Record<string, unknown>) {
+        suppliedOptions = options;
+        return {
+          async query() {
+            return [[]];
+          },
+          async end() {},
+        } as never;
+      },
+    } as never,
+  });
+
+  assert.deepEqual(suppliedOptions?.ssl, {
+    rejectUnauthorized: true,
+    verifyIdentity: true,
+    ca: 'certificate:synthetic-ca.pem',
+    cert: 'certificate:synthetic-client-cert.pem',
+    key: 'certificate:synthetic-client-key.pem',
+  });
+
+  await layer.close();
+});
+
 test('ignores legacy DDL opt-in state without changing pool capabilities', async () => {
   const layer = createConnectionLayer({
     environment: validEnvironment({ MYSQL_DDL_ENABLED: 'true' }),
