@@ -28,9 +28,17 @@ function matchingMetadata(payload, predicate) {
   return Array.isArray(payload.metadata) && payload.metadata.some((entry) => record(entry) && predicate(entry));
 }
 
-function expectSanitizedError(response, expected, forbidden) {
+function expectSanitizedError(response, expected, code, forbidden) {
   const text = toolText(response);
-  if (response.isError !== true || text !== expected || text.includes(forbidden)) throw scenarioFailure();
+  if (
+    response.isError !== true ||
+    text !== expected ||
+    text.includes(forbidden) ||
+    !record(response.structuredContent) ||
+    response.structuredContent.code !== code ||
+    response.structuredContent.message !== expected
+  )
+    throw scenarioFailure();
 }
 
 export async function runReadOnlyScenarios(harness) {
@@ -81,6 +89,14 @@ export async function runReadOnlyScenarios(harness) {
   );
   if (!Array.isArray(query.columns) || query.columns.length !== 1 || !Array.isArray(query.rows) || query.rows.length !== 1) throw scenarioFailure();
 
+  const probe = successPayload(
+    await reader.callTool('execute_read_only_query', {
+      sql: 'SELECT 1 AS probe',
+      parameters: [],
+    }),
+  );
+  if (!Array.isArray(probe.rows) || probe.rows.length !== 1 || probe.rows[0]?.probe !== 1) throw scenarioFailure();
+
   const plan = successPayload(
     await reader.callTool('explain_read_only_query', {
       sql: `SELECT record_id FROM \`${harness.fixtures.tables.records}\` WHERE record_id = ? LIMIT 1`,
@@ -95,6 +111,7 @@ export async function runReadOnlyScenarios(harness) {
       parameters: [],
     }),
     'The query must be a single approved read-only SELECT statement.',
+    'MYSQL_QUERY_POLICY_REJECTED',
     harness.fixtures.tables.records,
   );
   expectSanitizedError(
@@ -103,6 +120,7 @@ export async function runReadOnlyScenarios(harness) {
       parameters: [],
     }),
     'The query must be a single approved read-only SELECT statement.',
+    'MYSQL_QUERY_POLICY_REJECTED',
     harness.fixtures.tables.records,
   );
 
@@ -112,7 +130,8 @@ export async function runReadOnlyScenarios(harness) {
       sql: `SELECT record_id FROM \`${missingTable}\` LIMIT 1`,
       parameters: [],
     }),
-    'Unable to execute the query. Verify the configured MySQL connection and query parameters.',
+    'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.',
+    'MYSQL_QUERY_EXECUTION_FAILED',
     missingTable,
   );
   expectSanitizedError(
@@ -120,7 +139,8 @@ export async function runReadOnlyScenarios(harness) {
       sql: `SELECT record_id FROM \`${missingTable}\` LIMIT 1`,
       parameters: [],
     }),
-    'Unable to explain the query. Verify the configured MySQL connection and query parameters.',
+    'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.',
+    'MYSQL_QUERY_EXECUTION_FAILED',
     missingTable,
   );
 }

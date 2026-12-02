@@ -134,6 +134,19 @@ export class QueryTimeoutError extends ConnectionError {
   }
 }
 
+export type ReadOnlyQueryErrorCode = 'MYSQL_QUERY_AUTHORIZATION_DENIED' | 'MYSQL_QUERY_CONNECTION_FAILED' | 'MYSQL_QUERY_EXECUTION_FAILED';
+
+/** A redacted, stable read-only query execution classification. */
+export class ReadOnlyQueryError extends ConnectionError {
+  readonly code: ReadOnlyQueryErrorCode;
+
+  constructor(code: ReadOnlyQueryErrorCode) {
+    super('Unable to execute the read-only query.');
+    this.name = 'ReadOnlyQueryError';
+    this.code = code;
+  }
+}
+
 /** @internal Carries only an allowlisted MySQL classification, never driver text. */
 export class DmlDriverError extends ConnectionError {
   readonly driverCode: string | undefined;
@@ -232,6 +245,19 @@ const VERIFY_CONFIG_NETWORK_CODES = new Set([
   'PROTOCOL_CONNECTION_LOST',
 ]);
 
+const READ_ONLY_QUERY_AUTHORIZATION_CODES = new Set([
+  'ER_ACCESS_DENIED_ERROR',
+  'ER_DBACCESS_DENIED_ERROR',
+  'ER_TABLEACCESS_DENIED_ERROR',
+  'ER_COLUMNACCESS_DENIED_ERROR',
+  'ER_SPECIFIC_ACCESS_DENIED_ERROR',
+  '1044',
+  '1045',
+  '1142',
+  '1143',
+  '1227',
+]);
+
 function safeVerifyConfigDriverCodes(error: unknown): readonly string[] {
   try {
     if (typeof error !== 'object' || error === null) return [];
@@ -247,6 +273,10 @@ function safeVerifyConfigDriverCodes(error: unknown): readonly string[] {
     /* safe fallback */
   }
   return [];
+}
+
+function hasDriverCode(error: unknown, codes: ReadonlySet<string>): boolean {
+  return safeVerifyConfigDriverCodes(error).some((code) => codes.has(code));
 }
 
 function verifyConfigConnectionCode(error: unknown): VerifyConfigConnectionCode {
@@ -1595,7 +1625,15 @@ export function createConnectionLayer({
           throw new QueryTimeoutError();
         }
 
-        throw new ConnectionError('Unable to execute the read-only query.');
+        if (isTransportLoss(error)) {
+          throw new ReadOnlyQueryError('MYSQL_QUERY_CONNECTION_FAILED');
+        }
+
+        if (hasDriverCode(error, READ_ONLY_QUERY_AUTHORIZATION_CODES)) {
+          throw new ReadOnlyQueryError('MYSQL_QUERY_AUTHORIZATION_DENIED');
+        }
+
+        throw new ReadOnlyQueryError('MYSQL_QUERY_EXECUTION_FAILED');
       }
     },
     dml,

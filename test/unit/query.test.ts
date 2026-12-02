@@ -67,6 +67,20 @@ function toolText(response: JsonRpcResponse): string {
   return content[0].text;
 }
 
+function queryDiagnostic(response: JsonRpcResponse) {
+  const diagnostic = response.result?.structuredContent;
+  assert.equal(typeof diagnostic, 'object');
+  assert.notEqual(diagnostic, null);
+  assert.equal(Array.isArray(diagnostic), false);
+  return diagnostic as { readonly code: string; readonly message: string };
+}
+
+function assertQueryDiagnostic(response: JsonRpcResponse, code: string, message: string): void {
+  assert.equal(response.result?.isError, true);
+  assert.equal(toolText(response), message);
+  assert.deepEqual(queryDiagnostic(response), { code, message });
+}
+
 test('executes an approved parameterized SELECT with the configured timeout and bounded SQL', async () => {
   let queryOptions: unknown;
   let values: unknown;
@@ -101,6 +115,26 @@ test('executes an approved parameterized SELECT with the configured timeout and 
     assert.equal((queryOptions as { sql: string }).sql, 'SELECT id, active, nickname FROM accounts WHERE id = ? LIMIT 100');
     assert.equal((queryOptions as { timeout: number }).timeout, 30_000);
     assert.deepEqual(values, [42]);
+  } finally {
+    await client.close();
+  }
+});
+
+test('executes a source-free single-row projection without misclassifying it as a multi-statement query', async () => {
+  const application = createApplication(async () => [[{ probe: 1 }], [{ name: 'probe', typeName: 'LONG' }]]);
+  const client = await connect(application);
+
+  try {
+    const response = await client.request('tools/call', {
+      name: 'execute_read_only_query',
+      arguments: { sql: 'SELECT 1 AS probe', parameters: [] },
+    });
+
+    assert.equal(response.result?.isError, undefined);
+    assert.deepEqual(JSON.parse(toolText(response)), {
+      columns: [{ name: 'probe', type: 'LONG' }],
+      rows: [{ probe: 1 }],
+    });
   } finally {
     await client.close();
   }
@@ -165,16 +199,24 @@ test('requires an explicit literal query limit of at most 100 rows', async () =>
     assert.equal(suppliedSql[1], 'SELECT id FROM accounts LIMIT 1, 3');
     assert.equal(suppliedSql[2], 'SELECT id FROM accounts LIMIT 1 OFFSET 3');
 
+    const limitRequired = await client.request('tools/call', {
+      name: 'execute_read_only_query',
+      arguments: { sql: 'SELECT id FROM accounts', parameters: [] },
+    });
+    assertQueryDiagnostic(
+      limitRequired,
+      'MYSQL_QUERY_LIMIT_REQUIRED',
+      'A literal LIMIT of at most 100 rows is required when the SELECT reads from a data source.',
+    );
+
     for (const sql of [
-      'SELECT id FROM accounts',
       'SELECT id FROM accounts LIMIT 101',
       'SELECT id FROM accounts LIMIT 1, 101',
       'SELECT id FROM accounts LIMIT 500 OFFSET 1',
       'SELECT id FROM accounts LIMIT ?',
     ]) {
       const response = await client.request('tools/call', { name: 'execute_read_only_query', arguments: { sql, parameters: [] } });
-      assert.equal(response.result?.isError, true);
-      assert.equal(toolText(response), 'The query must be a single approved read-only SELECT statement.');
+      assertQueryDiagnostic(response, 'MYSQL_QUERY_LIMIT_INVALID', 'The query LIMIT must be a literal integer between 0 and 100.');
     }
   } finally {
     await client.close();
@@ -203,8 +245,7 @@ test('rejects invalid arguments and unsupported query shapes before calling the 
 
     for (const sql of ['INSERT INTO accounts VALUES (1)', 'SELECT 1; SELECT 2', 'EXPLAIN SELECT * FROM accounts']) {
       const response = await client.request('tools/call', { name: 'execute_read_only_query', arguments: { sql, parameters: [] } });
-      assert.equal(response.result?.isError, true);
-      assert.equal(toolText(response), 'The query must be a single approved read-only SELECT statement.');
+      assertQueryDiagnostic(response, 'MYSQL_QUERY_POLICY_REJECTED', 'The query must be a single approved read-only SELECT statement.');
     }
 
     assert.equal(calls, 0);
@@ -226,8 +267,11 @@ test('rejects responses above the JSON size limit without exposing result conten
       arguments: { sql: 'SELECT payload FROM documents LIMIT 1', parameters: [] },
     });
 
-    assert.equal(response.result?.isError, true);
-    assert.equal(toolText(response), 'The query result exceeds the 512 KiB response limit. Refine the query and try again.');
+    assertQueryDiagnostic(
+      response,
+      'MYSQL_QUERY_RESPONSE_TOO_LARGE',
+      'The query result exceeds the 512 KiB response limit. Refine the query and try again.',
+    );
     assert.doesNotMatch(toolText(response), /xxxx/);
   } finally {
     await client.close();
@@ -264,8 +308,11 @@ test('sanitizes database query failures', async () => {
       arguments: { sql: 'SELECT id FROM accounts LIMIT 1', parameters: [] },
     });
 
-    assert.equal(response.result?.isError, true);
-    assert.match(toolText(response), /Unable to execute the query/);
+    assertQueryDiagnostic(
+      response,
+      'MYSQL_QUERY_EXECUTION_FAILED',
+      'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.',
+    );
     assert.doesNotMatch(toolText(response), /secret|query detail/);
   } finally {
     await client.close();
@@ -286,10 +333,43 @@ test('reports query timeouts without exposing driver details', async () => {
       arguments: { sql: 'SELECT id FROM accounts LIMIT 1', parameters: [] },
     });
 
-    assert.equal(response.result?.isError, true);
-    assert.equal(toolText(response), 'The query timed out. Reduce the result size or simplify the query and try again.');
+    assertQueryDiagnostic(response, 'MYSQL_QUERY_TIMEOUT', 'The query timed out. Reduce the result size or simplify the query and try again.');
     assert.doesNotMatch(toolText(response), /internal timeout detail/);
   } finally {
     await client.close();
+  }
+});
+
+test('classifies authorization and transport failures without exposing driver details', async () => {
+  const scenarios = [
+    {
+      driverCode: 'ER_TABLEACCESS_DENIED_ERROR',
+      expectedCode: 'MYSQL_QUERY_AUTHORIZATION_DENIED',
+      expectedMessage: 'MySQL denied access to the read-only query. Verify the configured account privileges.',
+    },
+    {
+      driverCode: 'ECONNRESET',
+      expectedCode: 'MYSQL_QUERY_CONNECTION_FAILED',
+      expectedMessage: 'The MySQL connection failed while executing the read-only query. Verify reachability and service availability.',
+    },
+  ] as const;
+
+  for (const scenario of scenarios) {
+    const application = createApplication(async () => {
+      throw Object.assign(new Error('mysql://user:secret@host/internal driver detail'), { code: scenario.driverCode });
+    });
+    const client = await connect(application);
+
+    try {
+      const response = await client.request('tools/call', {
+        name: 'execute_read_only_query',
+        arguments: { sql: 'SELECT id FROM accounts LIMIT 1', parameters: [] },
+      });
+
+      assertQueryDiagnostic(response, scenario.expectedCode, scenario.expectedMessage);
+      assert.doesNotMatch(toolText(response), /secret|driver detail/);
+    } finally {
+      await client.close();
+    }
   }
 });

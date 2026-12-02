@@ -14,12 +14,15 @@ import { MAX_CREATE_VIEW_COLUMNS } from '../tools/create-view-input.js';
 const { Parser } = sqlParser;
 const parser = new Parser();
 
-export class SqlPolicyError extends Error {
-  readonly code = 'MYSQL_SQL_NOT_READ_ONLY';
+export type SqlPolicyErrorCode = 'MYSQL_SQL_NOT_READ_ONLY' | 'MYSQL_QUERY_LIMIT_REQUIRED' | 'MYSQL_QUERY_LIMIT_INVALID';
 
-  constructor() {
+export class SqlPolicyError extends Error {
+  readonly code: SqlPolicyErrorCode;
+
+  constructor(code: SqlPolicyErrorCode = 'MYSQL_SQL_NOT_READ_ONLY') {
     super('Only one read-only SQL statement is allowed.');
     this.name = 'SqlPolicyError';
+    this.code = code;
   }
 }
 
@@ -605,7 +608,7 @@ export function assertAlterTableAddForeignKeySql(sql: string): void {
 
 function assertBoundedLimit(limit: unknown, maximumRows: number): void {
   if (!isAstNode(limit) || !Array.isArray(limit.value) || limit.value.length === 0) {
-    throw new SqlPolicyError();
+    throw new SqlPolicyError('MYSQL_QUERY_LIMIT_REQUIRED');
   }
 
   const values = limit.value;
@@ -619,8 +622,12 @@ function assertBoundedLimit(limit: unknown, maximumRows: number): void {
     rowCount.value < 0 ||
     rowCount.value > maximumRows
   ) {
-    throw new SqlPolicyError();
+    throw new SqlPolicyError('MYSQL_QUERY_LIMIT_INVALID');
   }
+}
+
+function isSingleRowProjection(select: AstNode): boolean {
+  return select.with === null && select.from === null && select.limit === null && select._next === undefined && select.set_op === undefined;
 }
 
 export function assertBoundedSelectSql(sql: string, maximumRows: number): void {
@@ -633,11 +640,8 @@ export function assertBoundedSelectSql(sql: string, maximumRows: number): void {
     throw new SqlPolicyError();
   }
 
-  try {
-    assertBoundedLimit(statement.limit, maximumRows);
-  } catch {
-    throw new SqlPolicyError();
-  }
+  if (isSingleRowProjection(statement)) return;
+  assertBoundedLimit(statement.limit, maximumRows);
 }
 
 /** Defense in depth for the one prepared CREATE USER form minted by the migration-administration capability. */

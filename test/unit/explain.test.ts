@@ -218,7 +218,11 @@ test('sanitizes EXPLAIN failures', async () => {
     });
 
     assert.equal(response.result?.isError, true);
-    assert.equal(toolText(response), 'Unable to explain the query. Verify the configured MySQL connection and query parameters.');
+    assert.equal(toolText(response), 'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.');
+    assert.deepEqual(response.result?.structuredContent, {
+      code: 'MYSQL_QUERY_EXECUTION_FAILED',
+      message: 'MySQL could not execute the read-only query. Verify its supported syntax and accessible metadata.',
+    });
     assert.doesNotMatch(toolText(response), /secret|query detail/);
   } finally {
     await client.close();

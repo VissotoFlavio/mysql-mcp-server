@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#262 — fix: clarify bounded read-only query diagnostics](https://github.com/VissotoFlavio/mysql-mcp-server/issues/262): accepts source-free single-row projections, preserves literal result limits for data-source queries, and returns stable sanitized policy, limit, authorization, connection, timeout, response-size, and execution diagnostics.
+
 ## 0.23.0 - 2026-12-02
 
 - [#252 — cover TLS migration bootstrap in disposable E2E](https://github.com/VissotoFlavio/mysql-mcp-server/issues/252): requires verified TLS in the disposable MySQL runtime and verifies a `caching_sha2_password` migration principal through real MCP and CLI paths.

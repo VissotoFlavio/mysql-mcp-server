@@ -703,7 +703,7 @@ test('advertises discovery tools as read-only with output schemas', async () => 
       readonly outputSchema?: Record<string, unknown>;
     }>;
     const contractedTools = tools.map(({ name, annotations, outputSchema }) => {
-      const schema = JSON.parse(JSON.stringify(outputSchema)) as Record<string, unknown>;
+      let schema = JSON.parse(JSON.stringify(outputSchema)) as Record<string, unknown>;
       if (name === 'list_accessible_schemas' || name === 'list_accessible_tables') {
         const required = schema.required as string[];
         const properties = schema.properties as Record<string, unknown>;
@@ -720,6 +720,31 @@ test('advertises discovery tools as read-only with output schemas', async () => 
           delete columns.items.properties[field];
           columns.items.required = columns.items.required.filter((required) => required !== field);
         }
+      }
+      if (name === 'execute_read_only_query' || name === 'explain_read_only_query') {
+        const alternatives = schema.oneOf as ReadonlyArray<Record<string, unknown>>;
+        assert.equal(alternatives.length, 2);
+        assert.deepEqual(alternatives[1], {
+          type: 'object',
+          additionalProperties: false,
+          required: ['code', 'message'],
+          properties: {
+            code: {
+              enum: [
+                'MYSQL_QUERY_POLICY_REJECTED',
+                'MYSQL_QUERY_LIMIT_REQUIRED',
+                'MYSQL_QUERY_LIMIT_INVALID',
+                'MYSQL_QUERY_RESPONSE_TOO_LARGE',
+                'MYSQL_QUERY_TIMEOUT',
+                'MYSQL_QUERY_AUTHORIZATION_DENIED',
+                'MYSQL_QUERY_CONNECTION_FAILED',
+                'MYSQL_QUERY_EXECUTION_FAILED',
+              ],
+            },
+            message: { type: 'string' },
+          },
+        });
+        schema = alternatives[0];
       }
       return { name, readOnlyHint: annotations?.readOnlyHint, outputSchema: schema };
     });

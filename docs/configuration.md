@@ -75,6 +75,23 @@ Existing automation can continue to provide direct environment configuration. If
 
 There are no `MYSQL_DML_ENABLED`, `MYSQL_DDL_ENABLED`, destructive-operation flags, schema allowlists, or metadata-completeness attestations. Legacy variables are ignored for compatibility and should be removed from launch configuration.
 
+## Bounded read-only query contract
+
+`execute_read_only_query` and `explain_read_only_query` accept one policy-approved `SELECT` (including a safe CTE) and driver-bound JSON scalar parameters. Queries that read a table, view, CTE, or other data source require a literal `LIMIT` from `0` through `100`, including `LIMIT offset, count` and `LIMIT count OFFSET offset`. A source-free single-row projection such as `SELECT 1 AS probe` is also accepted without `LIMIT`; it cannot produce more than one row. The server rejects multi-statements, mutation statements, locking reads, unsafe nested statements, non-literal limits, and result sets above the response byte limit.
+
+Read-only failures return only the following stable, sanitized diagnostic codes in `structuredContent`; the server never returns MySQL driver messages, SQL text, credentials, object names, or row data in an error.
+
+| Code                               | Meaning                                                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `MYSQL_QUERY_POLICY_REJECTED`      | The statement is not one approved read-only `SELECT`.                                                     |
+| `MYSQL_QUERY_LIMIT_REQUIRED`       | A data-source query omitted its required literal `LIMIT`.                                                 |
+| `MYSQL_QUERY_LIMIT_INVALID`        | The supplied `LIMIT` is not a literal integer from `0` through `100`.                                     |
+| `MYSQL_QUERY_RESPONSE_TOO_LARGE`   | The bounded result exceeded the 512 KiB serialized response ceiling.                                      |
+| `MYSQL_QUERY_TIMEOUT`              | The configured read-only query timeout elapsed.                                                           |
+| `MYSQL_QUERY_AUTHORIZATION_DENIED` | MySQL denied the configured account access to the query target.                                           |
+| `MYSQL_QUERY_CONNECTION_FAILED`    | The connection failed while the query was being executed.                                                 |
+| `MYSQL_QUERY_EXECUTION_FAILED`     | MySQL could not execute the otherwise approved query; inspect only authorized local/operator diagnostics. |
+
 ## Profile roles
 
 Use separate accounts and profiles for separate operating responsibilities:
