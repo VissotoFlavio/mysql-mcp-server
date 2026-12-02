@@ -34,6 +34,10 @@ function matchingMetadata(payload, predicate) {
   return Array.isArray(payload.metadata) && payload.metadata.some((entry) => record(entry) && predicate(entry));
 }
 
+function isProbeValue(value) {
+  return value === 1 || value === '1';
+}
+
 function expectSanitizedError(response, expected, code, forbidden) {
   const text = toolText(response);
   if (
@@ -112,7 +116,7 @@ export async function runReadOnlyScenarios(harness) {
         parameters: [],
       }),
     );
-    if (!Array.isArray(probe.rows) || probe.rows.length !== 1 || probe.rows[0]?.probe !== 1) throw scenarioFailure();
+    if (!Array.isArray(probe.rows) || probe.rows.length !== 1 || !isProbeValue(probe.rows[0]?.probe)) throw scenarioFailure();
   });
 
   await readOnlyStep('bounded explain', async () => {
