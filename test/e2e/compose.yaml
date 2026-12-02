@@ -5,6 +5,8 @@ services:
     command:
       - |
         umask 077
+        # The MySQL service runs as a different container user and needs traversal only.
+        chmod 711 /tls
         openssl genrsa -out /tls/ca-key.pem 2048
         openssl req -x509 -new -sha256 -days 1 -key /tls/ca-key.pem -subj '/CN=mysql-mcp-e2e-ca' -out /tls/ca.pem
         openssl genrsa -out /tls/server-key.pem 2048
