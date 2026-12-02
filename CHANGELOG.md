@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.24.0 - 2026-12-02
+
 - [#261 — feat: add bounded binary-log trigger prerequisite control](https://github.com/VissotoFlavio/mysql-mcp-server/issues/261): adds independently enabled inspection and confirmed, preflighted, verified transitions for only `log_bin_trust_function_creators`.
 
 - [#260 — feat: add column-scoped migration privileges and revocation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/260): extends structured migration grants to existing column sets and adds independently enabled, confirmed, audited, redacted privilege revocation at schema, table, and column scope.
