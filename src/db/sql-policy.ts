@@ -687,16 +687,26 @@ export function assertCreateAppendOnlyTriggerSql(sql: string): void {
     throw new MigrationAdministrationPolicyError();
 }
 
-/** Defense in depth for one internally minted, schema- or table-scoped GRANT statement. */
-export function assertGrantMigrationPrivilegesSql(sql: string): void {
+function assertMigrationPrivilegesSql(sql: string, verb: 'GRANT' | 'REVOKE', preposition: 'TO' | 'FROM'): void {
   const privilege = '[A-Z][A-Z_]*(?: [A-Z][A-Z_]*)*';
   const identifier = '`[A-Za-z_][A-Za-z0-9_$]{0,63}`';
+  const columnPrivilege = `${privilege} \\(${identifier}(?:, ${identifier})*\\)`;
   if (
     typeof sql !== 'string' ||
     !new RegExp(
-      `^GRANT ${privilege}(?:, ${privilege})* ON ${identifier}(?:\\.${identifier}|\\.\\*) TO '[A-Za-z0-9][A-Za-z0-9._$-]{0,31}'@'[A-Za-z0-9%_][A-Za-z0-9.%_:-]{0,254}'$`,
+      `^${verb} (?:${privilege}|${columnPrivilege})(?:, (?:${privilege}|${columnPrivilege}))* ON ${identifier}(?:\\.${identifier}|\\.\\*) ${preposition} '[A-Za-z0-9][A-Za-z0-9._$-]{0,31}'@'[A-Za-z0-9%_][A-Za-z0-9.%_:-]{0,254}'$`,
       'u',
     ).test(sql)
   )
     throw new MigrationAdministrationPolicyError();
+}
+
+/** Defense in depth for one internally minted schema-, table-, or column-scoped GRANT statement. */
+export function assertGrantMigrationPrivilegesSql(sql: string): void {
+  assertMigrationPrivilegesSql(sql, 'GRANT', 'TO');
+}
+
+/** Defense in depth for one internally minted schema-, table-, or column-scoped REVOKE statement. */
+export function assertRevokeMigrationPrivilegesSql(sql: string): void {
+  assertMigrationPrivilegesSql(sql, 'REVOKE', 'FROM');
 }

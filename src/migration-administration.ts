@@ -5,6 +5,7 @@ import type { Environment } from './config.js';
 export const MIGRATION_ADMINISTRATION_OPERATIONS = [
   'create_migration_principal',
   'grant_migration_privileges',
+  'revoke_migration_privileges',
   'create_append_only_trigger',
 ] as const;
 
@@ -14,11 +15,12 @@ export type MigrationAdministrationTarget =
   | Readonly<{ kind: 'schema'; schema: string }>
   | Readonly<{ kind: 'table'; schema: string; table: string }>
   | Readonly<{
-      kind: 'grant';
+      kind: 'grant' | 'revoke';
       principal: string;
-      scope: 'schema' | 'table';
+      scope: 'schema' | 'table' | 'column';
       schema: string;
       table?: string;
+      columns?: string;
       privileges: string;
     }>
   | Readonly<{
@@ -83,6 +85,7 @@ const CREDENTIAL_REFERENCES_ENVIRONMENT_NAME = 'MYSQL_MIGRATION_ADMIN_CREDENTIAL
 const OPERATION_ENVIRONMENT_NAMES: Readonly<Record<MigrationAdministrationOperation, string>> = Object.freeze({
   create_migration_principal: 'MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED',
   grant_migration_privileges: 'MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED',
+  revoke_migration_privileges: 'MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED',
   create_append_only_trigger: 'MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED',
 });
 const REFERENCE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
@@ -264,13 +267,15 @@ function normalizedTarget(target: MigrationAdministrationTarget): Readonly<Recor
         ? ['kind', 'schema']
         : target.kind === 'table'
           ? ['kind', 'schema', 'table']
-          : target.kind === 'grant' && target.scope === 'schema'
+          : (target.kind === 'grant' || target.kind === 'revoke') && target.scope === 'schema'
             ? ['kind', 'principal', 'scope', 'schema', 'privileges']
-            : target.kind === 'grant' && target.scope === 'table'
+            : (target.kind === 'grant' || target.kind === 'revoke') && target.scope === 'table'
               ? ['kind', 'principal', 'scope', 'schema', 'table', 'privileges']
-              : target.kind === 'trigger'
-                ? ['kind', 'schema', 'table', 'trigger', 'timing', 'event', 'destinationSchema', 'destinationTable', 'mappings']
-                : undefined;
+              : (target.kind === 'grant' || target.kind === 'revoke') && target.scope === 'column'
+                ? ['kind', 'principal', 'scope', 'schema', 'table', 'columns', 'privileges']
+                : target.kind === 'trigger'
+                  ? ['kind', 'schema', 'table', 'trigger', 'timing', 'event', 'destinationSchema', 'destinationTable', 'mappings']
+                  : undefined;
   if (expected === undefined || Object.keys(target).length !== expected.length || Object.keys(target).some((key) => !expected.includes(key)))
     throw new MigrationAdministrationInputError();
   const normalized = Object.create(null) as Record<string, string>;
@@ -335,7 +340,7 @@ export function toSafeMigrationAdministrationOutcome(error: unknown, submitted: 
       ].includes(code ?? '')
     )
       return OUTCOMES.permission;
-    if (['ER_CANNOT_USER', '1396'].includes(code ?? '')) return OUTCOMES.conflict;
+    if (['ER_CANNOT_USER', 'ER_NONEXISTING_GRANT', '1396', '1141'].includes(code ?? '')) return OUTCOMES.conflict;
   }
   if (isInstance(error, MigrationAdministrationExecutionError))
     return (error as MigrationAdministrationExecutionError).submitted ? OUTCOMES.unknown : OUTCOMES.failed;

@@ -27,6 +27,7 @@ import { normalizeDropTableInput, type DropTableInput } from '../tools/drop-tabl
 import { normalizeDropViewInput, type DropViewInput } from '../tools/drop-view-input.js';
 import { normalizeGrantMigrationPrivilegesInput, type GrantMigrationPrivilegesInput } from '../tools/grant-migration-privileges-input.js';
 import { normalizeRenameTableInput, type RenameTableInput } from '../tools/rename-table-input.js';
+import { normalizeRevokeMigrationPrivilegesInput, type RevokeMigrationPrivilegesInput } from '../tools/revoke-migration-privileges-input.js';
 import { normalizeTruncateTableInput, type TruncateTableInput } from '../tools/truncate-table-input.js';
 
 import type { DdlAuditAttempt, DdlAuditWriter } from './ddl-audit.js';
@@ -62,7 +63,7 @@ import {
 } from './dml-builder.js';
 import { sanitizeDmlDriverCode } from './dml-error-codes.js';
 import { validateDropSchemaMetadata, verifyDropSchemaMetadata } from './metadata.js';
-import { buildGrantMigrationPrivilegesStatement } from './migration-grant-builder.js';
+import { buildGrantMigrationPrivilegesStatement, buildRevokeMigrationPrivilegesStatement } from './migration-grant-builder.js';
 import { buildCreateMigrationPrincipalStatement } from './migration-principal-builder.js';
 import { buildCreateAppendOnlyTriggerStatement } from './migration-trigger-builder.js';
 import {
@@ -87,6 +88,7 @@ import {
   assertTruncateTableSql,
   assertDmlSql,
   assertGrantMigrationPrivilegesSql,
+  assertRevokeMigrationPrivilegesSql,
   DdlPolicyError,
   DmlPolicyError,
   MigrationAdministrationPolicyError,
@@ -342,7 +344,9 @@ function safeMigrationAdministrationDriverCode(error: unknown): string | undefin
           '1142',
           '1227',
           'ER_CANNOT_USER',
+          'ER_NONEXISTING_GRANT',
           '1396',
+          '1141',
         ].includes(code)
       )
         return code;
@@ -520,6 +524,7 @@ declare const renameTableStatementBrand: unique symbol;
 declare const createAppendOnlyTriggerStatementBrand: unique symbol;
 declare const createMigrationPrincipalStatementBrand: unique symbol;
 declare const grantMigrationPrivilegesStatementBrand: unique symbol;
+declare const revokeMigrationPrivilegesStatementBrand: unique symbol;
 
 export interface DmlStatement {
   readonly [dmlStatementBrand]: true;
@@ -584,6 +589,9 @@ export interface CreateMigrationPrincipalStatement {
 }
 export interface GrantMigrationPrivilegesStatement {
   readonly [grantMigrationPrivilegesStatementBrand]: true;
+}
+export interface RevokeMigrationPrivilegesStatement {
+  readonly [revokeMigrationPrivilegesStatementBrand]: true;
 }
 
 export interface DmlConnectionLayer {
@@ -653,6 +661,7 @@ export interface MigrationAdministrationConnectionLayer {
   executeCreateAppendOnlyTrigger(statement: CreateAppendOnlyTriggerStatement): Promise<CreateTableExecutionResult>;
   executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult>;
   executeGrantMigrationPrivileges(statement: GrantMigrationPrivilegesStatement): Promise<CreateTableExecutionResult>;
+  executeRevokeMigrationPrivileges(statement: RevokeMigrationPrivilegesStatement): Promise<CreateTableExecutionResult>;
 }
 
 export interface ConnectionLayer {
@@ -728,7 +737,10 @@ const migrationAdministrationStatementRegistry = new WeakMap<CreateMigrationPrin
 interface MigrationGrantStatementData {
   readonly sql: string;
 }
-const migrationGrantStatementRegistry = new WeakMap<GrantMigrationPrivilegesStatement, MigrationGrantStatementData>();
+const migrationGrantStatementRegistry = new WeakMap<
+  GrantMigrationPrivilegesStatement | RevokeMigrationPrivilegesStatement,
+  MigrationGrantStatementData
+>();
 
 /** Creates the sole executable CREATE TRIGGER capability from a declarative input. */
 export function createCreateAppendOnlyTriggerStatement(input: CreateAppendOnlyTriggerInput): CreateAppendOnlyTriggerStatement {
@@ -760,7 +772,7 @@ export function createCreateMigrationPrincipalStatement(input: CreateMigrationPr
   return statement;
 }
 
-/** Creates the sole executable GRANT capability from validated schema- or table-scoped input. */
+/** Creates the sole executable GRANT capability from validated schema-, table-, or column-scoped input. */
 export function createGrantMigrationPrivilegesStatement(input: GrantMigrationPrivilegesInput): GrantMigrationPrivilegesStatement {
   let normalized: GrantMigrationPrivilegesInput;
   let statementData: MigrationGrantStatementData;
@@ -771,6 +783,21 @@ export function createGrantMigrationPrivilegesStatement(input: GrantMigrationPri
     throw new MigrationAdministrationPolicyError();
   }
   const statement = Object.freeze({}) as GrantMigrationPrivilegesStatement;
+  migrationGrantStatementRegistry.set(statement, Object.freeze(statementData));
+  return statement;
+}
+
+/** Creates the sole executable REVOKE capability from validated schema-, table-, or column-scoped input. */
+export function createRevokeMigrationPrivilegesStatement(input: RevokeMigrationPrivilegesInput): RevokeMigrationPrivilegesStatement {
+  let normalized: RevokeMigrationPrivilegesInput;
+  let statementData: MigrationGrantStatementData;
+  try {
+    normalized = normalizeRevokeMigrationPrivilegesInput(input);
+    statementData = buildRevokeMigrationPrivilegesStatement(normalized);
+  } catch {
+    throw new MigrationAdministrationPolicyError();
+  }
+  const statement = Object.freeze({}) as RevokeMigrationPrivilegesStatement;
   migrationGrantStatementRegistry.set(statement, Object.freeze(statementData));
   return statement;
 }
@@ -1505,6 +1532,31 @@ export function createConnectionLayer({
     }
   }
 
+  async function executeRevokeMigrationPrivileges(statement: RevokeMigrationPrivilegesStatement): Promise<CreateTableExecutionResult> {
+    let statementData: MigrationGrantStatementData | undefined;
+    try {
+      if (typeof statement !== 'object' || statement === null || !migrationGrantStatementRegistry.has(statement))
+        throw new MigrationAdministrationPolicyError();
+      statementData = migrationGrantStatementRegistry.get(statement);
+      if (statementData === undefined) throw new MigrationAdministrationPolicyError();
+      assertRevokeMigrationPrivilegesSql(statementData.sql);
+    } catch {
+      throw new MigrationAdministrationInputError();
+    }
+
+    let submitted = false;
+    try {
+      submitted = true;
+      const [result] = await pool.execute({ sql: statementData.sql, timeout: config.queryTimeoutMs });
+      return normalizeCreateTableResult(result, 0);
+    } catch (error) {
+      if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
+        throw new MigrationAdministrationExecutionError(submitted);
+      if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
+      throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
+    }
+  }
+
   const ddl: DdlConnectionLayer = Object.freeze({
     async executeCreateSchema(statement: CreateSchemaStatement): Promise<CreateTableExecutionResult> {
       const [result] = await executeDdlWithOperationId(statement, 'create_schema');
@@ -1607,6 +1659,7 @@ export function createConnectionLayer({
     executeCreateAppendOnlyTrigger,
     executeCreateMigrationPrincipal,
     executeGrantMigrationPrivileges,
+    executeRevokeMigrationPrivileges,
   });
 
   return Object.freeze({

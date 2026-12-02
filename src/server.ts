@@ -43,6 +43,7 @@ import { registerGrantMigrationPrivilegesTool } from './tools/grant-migration-pr
 import { registerInsertRowsTool } from './tools/insert-rows.js';
 import { registerReadOnlyQueryTool } from './tools/query.js';
 import { registerRenameTableTool } from './tools/rename-table.js';
+import { registerRevokeMigrationPrivilegesTool } from './tools/revoke-migration-privileges.js';
 import { registerTruncateTableTool } from './tools/truncate-table.js';
 import { registerUpdateRowsTool } from './tools/update-rows.js';
 
@@ -113,6 +114,13 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   }
   if (migrationAdministration.enabled.grant_migration_privileges) {
     registerGrantMigrationPrivilegesTool(server, mysql, {
+      configuration: migrationAdministration,
+      environment,
+      auditWriter: options.migrationAdministrationAuditWriter,
+    });
+  }
+  if (migrationAdministration.enabled.revoke_migration_privileges) {
+    registerRevokeMigrationPrivilegesTool(server, mysql, {
       configuration: migrationAdministration,
       environment,
       auditWriter: options.migrationAdministrationAuditWriter,

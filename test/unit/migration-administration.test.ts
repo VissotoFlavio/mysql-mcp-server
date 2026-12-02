@@ -26,6 +26,7 @@ test('loads independently disabled migration-administration capabilities and a s
   assert.deepEqual(disabled.enabled, {
     create_migration_principal: false,
     grant_migration_privileges: false,
+    revoke_migration_privileges: false,
     create_append_only_trigger: false,
   });
 
@@ -33,12 +34,14 @@ test('loads independently disabled migration-administration capabilities and a s
     validEnvironment({
       MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED: 'false',
+      MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES: references,
     }),
   );
   assert.equal(enabled.enabled.create_migration_principal, true);
   assert.equal(enabled.enabled.grant_migration_privileges, false);
+  assert.equal(enabled.enabled.revoke_migration_privileges, true);
   assert.equal(enabled.enabled.create_append_only_trigger, true);
   assert.deepEqual(enabled.credentialReferences.migration_executor, { passwordEnv: 'MYSQL_MIGRATION_EXECUTOR_PASSWORD' });
 });
@@ -47,6 +50,7 @@ test('rejects malformed capability settings and secret-reference definitions wit
   const secret = randomUUID();
   for (const environment of [
     validEnvironment({ MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED: 'yes' }),
+    validEnvironment({ MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED: 'yes' }),
     validEnvironment({ MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED: 'true' }),
     validEnvironment({ MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES: JSON.stringify({ migration_executor: { password: secret } }) }),
     validEnvironment({ MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES: JSON.stringify({ migration_executor: { passwordEnv: 'invalid-name' } }) }),

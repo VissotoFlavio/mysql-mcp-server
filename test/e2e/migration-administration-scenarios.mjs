@@ -130,6 +130,114 @@ export async function runMigrationAdministrationScenarios(harness) {
   );
   migrationOperationIds.push(principal.operationId);
 
+  const columnPrivilegeTable = 'mcp_e2e_migration_column_privileges';
+  operation(
+    await admin.callTool(
+      'create_table',
+      tableInput(
+        schema,
+        columnPrivilegeTable,
+        [integerColumn('record_id'), varcharColumn('external_id'), varcharColumn('private_note')],
+        ['record_id'],
+        'Create isolated column privilege fixture.',
+      ),
+    ),
+    'create_table',
+  );
+  const bootstrapColumnFixture = await harness.connectBootstrap();
+  try {
+    await bootstrapColumnFixture.execute(
+      `INSERT INTO \`${schema}\`.\`${columnPrivilegeTable}\` (record_id, external_id, private_note) VALUES (?, ?, ?)`,
+      [1, 'external', 'private'],
+    );
+  } finally {
+    await bootstrapColumnFixture.end().catch(() => undefined);
+  }
+
+  const columnGrantTarget = {
+    kind: 'grant',
+    principal: `${user}@${host}`,
+    scope: 'column',
+    schema,
+    table: columnPrivilegeTable,
+    columns: 'external_id',
+    privileges: 'SELECT',
+  };
+  const columnGrant = await runE2ePhase('grant column privilege', async () =>
+    operation(
+      await admin.callTool('grant_migration_privileges', {
+        user,
+        host,
+        privileges: ['SELECT'],
+        target: { scope: 'column', schema, table: columnPrivilegeTable, columns: ['external_id'] },
+        confirmation: confirmation('grant_migration_privileges', columnGrantTarget),
+      }),
+      'grant_migration_privileges',
+    ),
+  );
+  migrationOperationIds.push(columnGrant.operationId);
+
+  const updateColumnGrantTarget = {
+    kind: 'grant',
+    principal: `${user}@${host}`,
+    scope: 'column',
+    schema,
+    table: columnPrivilegeTable,
+    columns: 'private_note',
+    privileges: 'UPDATE',
+  };
+  const updateColumnGrant = await runE2ePhase('grant unrelated column privilege', async () =>
+    operation(
+      await admin.callTool('grant_migration_privileges', {
+        user,
+        host,
+        privileges: ['UPDATE'],
+        target: { scope: 'column', schema, table: columnPrivilegeTable, columns: ['private_note'] },
+        confirmation: confirmation('grant_migration_privileges', updateColumnGrantTarget),
+      }),
+      'grant_migration_privileges',
+    ),
+  );
+  migrationOperationIds.push(updateColumnGrant.operationId);
+
+  const columnExecutor = await harness.connectMigrationExecutor(schema);
+  try {
+    const [allowedRows] = await columnExecutor.execute(`SELECT external_id FROM \`${schema}\`.\`${columnPrivilegeTable}\` LIMIT 1`);
+    if (!Array.isArray(allowedRows) || allowedRows.length !== 1) throw fail();
+    let denied = false;
+    try {
+      await columnExecutor.execute(`SELECT private_note FROM \`${schema}\`.\`${columnPrivilegeTable}\` LIMIT 1`);
+    } catch {
+      denied = true;
+    }
+    if (!denied) throw fail();
+
+    const columnRevokeTarget = { ...columnGrantTarget, kind: 'revoke' };
+    const columnRevoke = await runE2ePhase('revoke column privilege', async () =>
+      operation(
+        await admin.callTool('revoke_migration_privileges', {
+          user,
+          host,
+          privileges: ['SELECT'],
+          target: { scope: 'column', schema, table: columnPrivilegeTable, columns: ['external_id'] },
+          confirmation: confirmation('revoke_migration_privileges', columnRevokeTarget),
+        }),
+        'revoke_migration_privileges',
+      ),
+    );
+    migrationOperationIds.push(columnRevoke.operationId);
+    let revoked = false;
+    try {
+      await columnExecutor.execute(`SELECT external_id FROM \`${schema}\`.\`${columnPrivilegeTable}\` LIMIT 1`);
+    } catch {
+      revoked = true;
+    }
+    if (!revoked) throw fail();
+    await columnExecutor.execute(`UPDATE \`${schema}\`.\`${columnPrivilegeTable}\` SET private_note = ?`, ['retained']);
+  } finally {
+    await columnExecutor.end().catch(() => undefined);
+  }
+
   const grantTarget = {
     kind: 'grant',
     principal: `${user}@${host}`,

@@ -3,6 +3,7 @@ export const MAX_MIGRATION_GRANT_HOST_LENGTH = 255;
 export const MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH = 64;
 export const MAX_MIGRATION_GRANT_PRIVILEGES = 32;
 export const MAX_MIGRATION_GRANT_PRIVILEGE_LENGTH = 64;
+export const MAX_MIGRATION_GRANT_COLUMNS = 32;
 export const MAX_MIGRATION_GRANT_CONFIRMATION_LENGTH = 4_096;
 export const MAX_MIGRATION_GRANT_PAYLOAD_BYTES = 8_192;
 
@@ -11,7 +12,10 @@ const HOST = /^[A-Za-z0-9%_][A-Za-z0-9.%_:-]{0,254}$/u;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_$]{0,63}$/u;
 const PRIVILEGE = /^[A-Za-z][A-Za-z_]*(?: [A-Za-z][A-Za-z_]*)*$/u;
 
-export type MigrationGrantTarget = Readonly<{ scope: 'schema'; schema: string }> | Readonly<{ scope: 'table'; schema: string; table: string }>;
+export type MigrationGrantTarget =
+  | Readonly<{ scope: 'schema'; schema: string }>
+  | Readonly<{ scope: 'table'; schema: string; table: string }>
+  | Readonly<{ scope: 'column'; schema: string; table: string; columns: readonly string[] }>;
 
 export interface GrantMigrationPrivilegesInput {
   readonly user: string;
@@ -70,10 +74,22 @@ function normalizeTarget(value: unknown): MigrationGrantTarget {
       table: boundedString(value.table, MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH, IDENTIFIER),
     });
   }
+  if (value.scope === 'column') {
+    if (Object.keys(value).length !== 4 || Object.keys(value).some((key) => !['scope', 'schema', 'table', 'columns'].includes(key))) fail();
+    if (!Array.isArray(value.columns) || value.columns.length === 0 || value.columns.length > MAX_MIGRATION_GRANT_COLUMNS) fail();
+    const columns = value.columns.map((column) => boundedString(column, MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH, IDENTIFIER));
+    if (new Set(columns).size !== columns.length) fail();
+    return Object.freeze({
+      scope: 'column',
+      schema: boundedString(value.schema, MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH, IDENTIFIER),
+      table: boundedString(value.table, MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH, IDENTIFIER),
+      columns: Object.freeze(columns),
+    });
+  }
   fail();
 }
 
-/** Normalizes a single schema- or table-scoped GRANT request without applying a privilege allowlist. */
+/** Normalizes one schema-, table-, or column-scoped privilege request without applying a privilege allowlist. */
 export function normalizeGrantMigrationPrivilegesInput(value: unknown): GrantMigrationPrivilegesInput {
   if (
     !record(value) ||
@@ -114,6 +130,23 @@ export function grantMigrationPrivilegesInputJsonSchema(): Record<string, unknow
         properties: {
           scope: { const: 'schema' },
           schema: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH, pattern: IDENTIFIER.source },
+        },
+      },
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['scope', 'schema', 'table', 'columns'],
+        properties: {
+          scope: { const: 'column' },
+          schema: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH, pattern: IDENTIFIER.source },
+          table: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH, pattern: IDENTIFIER.source },
+          columns: {
+            type: 'array',
+            minItems: 1,
+            maxItems: MAX_MIGRATION_GRANT_COLUMNS,
+            uniqueItems: true,
+            items: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_GRANT_IDENTIFIER_LENGTH, pattern: IDENTIFIER.source },
+          },
         },
       },
       {
