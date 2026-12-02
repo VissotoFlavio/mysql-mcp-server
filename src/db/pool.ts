@@ -13,6 +13,7 @@ import { normalizeAlterTableDropColumnInput, type AlterTableDropColumnInput } fr
 import { normalizeAlterTableDropForeignKeyInput, type AlterTableDropForeignKeyInput } from '../tools/alter-table-drop-foreign-key-input.js';
 import { normalizeAlterTableModifyColumnInput, type AlterTableModifyColumnInput } from '../tools/alter-table-modify-column-input.js';
 import { normalizeAlterTableRenameColumnInput, type AlterTableRenameColumnInput } from '../tools/alter-table-rename-column-input.js';
+import { normalizeSetBinaryLogTrustInput, type SetBinaryLogTrustInput } from '../tools/binary-log-trust-input.js';
 import { normalizeCreateAppendOnlyTriggerInput, type CreateAppendOnlyTriggerInput } from '../tools/create-append-only-trigger-input.js';
 import { normalizeCreateIndexInput, type CreateIndexInput } from '../tools/create-index-input.js';
 import { normalizeCreateMigrationPrincipalInput, type CreateMigrationPrincipalInput } from '../tools/create-migration-principal-input.js';
@@ -30,6 +31,7 @@ import { normalizeRenameTableInput, type RenameTableInput } from '../tools/renam
 import { normalizeRevokeMigrationPrivilegesInput, type RevokeMigrationPrivilegesInput } from '../tools/revoke-migration-privileges-input.js';
 import { normalizeTruncateTableInput, type TruncateTableInput } from '../tools/truncate-table-input.js';
 
+import { buildSetBinaryLogTrustStatement } from './binary-log-trust-builder.js';
 import type { DdlAuditAttempt, DdlAuditWriter } from './ddl-audit.js';
 import {
   buildAlterTableAddColumnStatement,
@@ -89,6 +91,7 @@ import {
   assertDmlSql,
   assertGrantMigrationPrivilegesSql,
   assertRevokeMigrationPrivilegesSql,
+  assertSetBinaryLogTrustSql,
   DdlPolicyError,
   DmlPolicyError,
   MigrationAdministrationPolicyError,
@@ -525,6 +528,7 @@ declare const createAppendOnlyTriggerStatementBrand: unique symbol;
 declare const createMigrationPrincipalStatementBrand: unique symbol;
 declare const grantMigrationPrivilegesStatementBrand: unique symbol;
 declare const revokeMigrationPrivilegesStatementBrand: unique symbol;
+declare const setBinaryLogTrustStatementBrand: unique symbol;
 
 export interface DmlStatement {
   readonly [dmlStatementBrand]: true;
@@ -592,6 +596,9 @@ export interface GrantMigrationPrivilegesStatement {
 }
 export interface RevokeMigrationPrivilegesStatement {
   readonly [revokeMigrationPrivilegesStatementBrand]: true;
+}
+export interface SetBinaryLogTrustStatement {
+  readonly [setBinaryLogTrustStatementBrand]: true;
 }
 
 export interface DmlConnectionLayer {
@@ -662,6 +669,7 @@ export interface MigrationAdministrationConnectionLayer {
   executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult>;
   executeGrantMigrationPrivileges(statement: GrantMigrationPrivilegesStatement): Promise<CreateTableExecutionResult>;
   executeRevokeMigrationPrivileges(statement: RevokeMigrationPrivilegesStatement): Promise<CreateTableExecutionResult>;
+  executeSetBinaryLogTrust(statement: SetBinaryLogTrustStatement): Promise<CreateTableExecutionResult>;
 }
 
 export interface ConnectionLayer {
@@ -741,6 +749,10 @@ const migrationGrantStatementRegistry = new WeakMap<
   GrantMigrationPrivilegesStatement | RevokeMigrationPrivilegesStatement,
   MigrationGrantStatementData
 >();
+interface BinaryLogTrustStatementData {
+  readonly sql: string;
+}
+const binaryLogTrustStatementRegistry = new WeakMap<SetBinaryLogTrustStatement, BinaryLogTrustStatementData>();
 
 /** Creates the sole executable CREATE TRIGGER capability from a declarative input. */
 export function createCreateAppendOnlyTriggerStatement(input: CreateAppendOnlyTriggerInput): CreateAppendOnlyTriggerStatement {
@@ -799,6 +811,21 @@ export function createRevokeMigrationPrivilegesStatement(input: RevokeMigrationP
   }
   const statement = Object.freeze({}) as RevokeMigrationPrivilegesStatement;
   migrationGrantStatementRegistry.set(statement, Object.freeze(statementData));
+  return statement;
+}
+
+/** Creates the sole executable SET GLOBAL statement for the binary-log trust prerequisite. */
+export function createSetBinaryLogTrustStatement(input: SetBinaryLogTrustInput): SetBinaryLogTrustStatement {
+  let normalized: SetBinaryLogTrustInput;
+  let statementData: BinaryLogTrustStatementData;
+  try {
+    normalized = normalizeSetBinaryLogTrustInput(input);
+    statementData = buildSetBinaryLogTrustStatement(normalized);
+  } catch {
+    throw new MigrationAdministrationPolicyError();
+  }
+  const statement = Object.freeze({}) as SetBinaryLogTrustStatement;
+  binaryLogTrustStatementRegistry.set(statement, Object.freeze(statementData));
   return statement;
 }
 
@@ -1557,6 +1584,31 @@ export function createConnectionLayer({
     }
   }
 
+  async function executeSetBinaryLogTrust(statement: SetBinaryLogTrustStatement): Promise<CreateTableExecutionResult> {
+    let statementData: BinaryLogTrustStatementData | undefined;
+    try {
+      if (typeof statement !== 'object' || statement === null || !binaryLogTrustStatementRegistry.has(statement))
+        throw new MigrationAdministrationPolicyError();
+      statementData = binaryLogTrustStatementRegistry.get(statement);
+      if (statementData === undefined) throw new MigrationAdministrationPolicyError();
+      assertSetBinaryLogTrustSql(statementData.sql);
+    } catch {
+      throw new MigrationAdministrationInputError();
+    }
+
+    let submitted = false;
+    try {
+      submitted = true;
+      const [result] = await pool.query({ sql: statementData.sql, timeout: config.queryTimeoutMs });
+      return normalizeCreateTableResult(result, 0);
+    } catch (error) {
+      if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
+        throw new MigrationAdministrationExecutionError(submitted);
+      if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
+      throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
+    }
+  }
+
   const ddl: DdlConnectionLayer = Object.freeze({
     async executeCreateSchema(statement: CreateSchemaStatement): Promise<CreateTableExecutionResult> {
       const [result] = await executeDdlWithOperationId(statement, 'create_schema');
@@ -1660,6 +1712,7 @@ export function createConnectionLayer({
     executeCreateMigrationPrincipal,
     executeGrantMigrationPrivileges,
     executeRevokeMigrationPrivileges,
+    executeSetBinaryLogTrust,
   });
 
   return Object.freeze({

@@ -130,6 +130,61 @@ export async function runMigrationAdministrationScenarios(harness) {
   );
   migrationOperationIds.push(principal.operationId);
 
+  const initialBinaryLogTrust = await runE2ePhase('inspect binary-log prerequisite', async () =>
+    payload(await admin.callTool('inspect_binary_log_trust', {})),
+  );
+  if (typeof initialBinaryLogTrust.binaryLoggingEnabled !== 'boolean' || typeof initialBinaryLogTrust.trustFunctionCreatorsEnabled !== 'boolean')
+    throw fail();
+  const initialTrustEnabled = initialBinaryLogTrust.trustFunctionCreatorsEnabled;
+  const transitionedTrustEnabled = !initialTrustEnabled;
+  const enableBinaryLogTrustTarget = {
+    kind: 'binary_log_trust',
+    expected: initialTrustEnabled ? '1' : '0',
+    enabled: transitionedTrustEnabled ? '1' : '0',
+  };
+  const transitionedBinaryLogTrust = await runE2ePhase('set binary-log prerequisite', async () =>
+    operation(
+      await admin.callTool('set_binary_log_trust', {
+        expectedEnabled: initialTrustEnabled,
+        enabled: transitionedTrustEnabled,
+        confirmation: confirmation('set_binary_log_trust', enableBinaryLogTrustTarget),
+      }),
+      'set_binary_log_trust',
+    ),
+  );
+  migrationOperationIds.push(transitionedBinaryLogTrust.operationId);
+  assertSafeError(
+    await admin.callTool('set_binary_log_trust', {
+      expectedEnabled: initialTrustEnabled,
+      enabled: initialTrustEnabled,
+      confirmation: confirmation('set_binary_log_trust', {
+        kind: 'binary_log_trust',
+        expected: initialTrustEnabled ? '1' : '0',
+        enabled: initialTrustEnabled ? '1' : '0',
+      }),
+    }),
+    'MYSQL_MIGRATION_ADMIN_CONFLICT',
+    user,
+  );
+  const restoreBinaryLogTrustTarget = {
+    kind: 'binary_log_trust',
+    expected: transitionedTrustEnabled ? '1' : '0',
+    enabled: initialTrustEnabled ? '1' : '0',
+  };
+  const restoredBinaryLogTrust = await runE2ePhase('restore binary-log prerequisite', async () =>
+    operation(
+      await admin.callTool('set_binary_log_trust', {
+        expectedEnabled: transitionedTrustEnabled,
+        enabled: initialTrustEnabled,
+        confirmation: confirmation('set_binary_log_trust', restoreBinaryLogTrustTarget),
+      }),
+      'set_binary_log_trust',
+    ),
+  );
+  migrationOperationIds.push(restoredBinaryLogTrust.operationId);
+  const restoredBinaryLogTrustState = payload(await admin.callTool('inspect_binary_log_trust', {}));
+  if (restoredBinaryLogTrustState.trustFunctionCreatorsEnabled !== initialTrustEnabled) throw fail();
+
   const columnPrivilegeTable = 'mcp_e2e_migration_column_privileges';
   operation(
     await admin.callTool(
