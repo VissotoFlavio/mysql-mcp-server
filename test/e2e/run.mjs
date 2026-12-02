@@ -22,7 +22,14 @@ const auditedEventNames = new Set(['ddl_attempt', 'dml_attempt', 'migration_admi
 
 export const E2E_FIXTURES = Object.freeze({
   database: 'mcp_e2e_anchor',
-  profiles: Object.freeze({ migrationAdmin: 'migration_admin', migrationLimited: 'migration_limited', reader: 'reader', writer: 'writer' }),
+  profiles: Object.freeze({
+    migrationAdmin: 'migration_admin',
+    migrationExecutor: 'migration_executor',
+    migrationExecutorUntrusted: 'migration_executor_untrusted',
+    migrationLimited: 'migration_limited',
+    reader: 'reader',
+    writer: 'writer',
+  }),
   schemas: Object.freeze({ destructive: 'mcp_e2e_destructive', migration: 'mcp_e2e_migration', structural: 'mcp_e2e_structural' }),
   users: Object.freeze({
     migrationAdmin: 'mcp_e2e_migration_admin',
@@ -50,6 +57,12 @@ export const E2E_FIXTURES = Object.freeze({
 });
 
 const migrationToolNames = Object.freeze(['create_migration_principal', 'grant_migration_privileges', 'create_append_only_trigger']);
+const mcpProfileNames = Object.freeze([
+  E2E_FIXTURES.profiles.reader,
+  E2E_FIXTURES.profiles.writer,
+  E2E_FIXTURES.profiles.migrationAdmin,
+  E2E_FIXTURES.profiles.migrationLimited,
+]);
 
 class SanitizedE2eError extends Error {}
 
@@ -84,6 +97,12 @@ function assertRuntime(runtime) {
     !Number.isSafeInteger(runtime.port) ||
     runtime.port < 1 ||
     runtime.port > 65_535 ||
+    typeof runtime.tls?.ca !== 'string' ||
+    runtime.tls.ca.length === 0 ||
+    typeof runtime.tls.caFile !== 'string' ||
+    runtime.tls.caFile.length === 0 ||
+    typeof runtime.tls.untrustedCaFile !== 'string' ||
+    runtime.tls.untrustedCaFile.length === 0 ||
     typeof runtime.bootstrap?.user !== 'string' ||
     typeof runtime.bootstrap?.password !== 'string' ||
     runtime.bootstrap.password.length === 0 ||
@@ -103,7 +122,14 @@ function createProfiles(runtime) {
     MYSQL_E2E_READER_PASSWORD: randomUUID() + 'A1!',
     MYSQL_E2E_WRITER_PASSWORD: runtime.writer.password,
   });
-  const profile = (user, passwordEnv) => ({ host: runtime.host, port: runtime.port, database: runtime.database, user, passwordEnv });
+  const profile = (user, passwordEnv, database = runtime.database, caFile = runtime.tls.caFile) => ({
+    host: runtime.host,
+    port: runtime.port,
+    database,
+    user,
+    passwordEnv,
+    tls: { enabled: true, caFile },
+  });
 
   return Object.freeze({
     document: Object.freeze({
@@ -113,6 +139,17 @@ function createProfiles(runtime) {
         [E2E_FIXTURES.profiles.reader]: profile(E2E_FIXTURES.users.reader, 'MYSQL_E2E_READER_PASSWORD'),
         [E2E_FIXTURES.profiles.writer]: profile(E2E_FIXTURES.users.writer, 'MYSQL_E2E_WRITER_PASSWORD'),
         [E2E_FIXTURES.profiles.migrationAdmin]: profile(E2E_FIXTURES.users.migrationAdmin, 'MYSQL_E2E_MIGRATION_ADMIN_PASSWORD'),
+        [E2E_FIXTURES.profiles.migrationExecutor]: profile(
+          E2E_FIXTURES.users.migrationExecutor,
+          'MYSQL_E2E_MIGRATION_EXECUTOR_PASSWORD',
+          E2E_FIXTURES.schemas.migration,
+        ),
+        [E2E_FIXTURES.profiles.migrationExecutorUntrusted]: profile(
+          E2E_FIXTURES.users.migrationExecutor,
+          'MYSQL_E2E_MIGRATION_EXECUTOR_PASSWORD',
+          E2E_FIXTURES.schemas.migration,
+          runtime.tls.untrustedCaFile,
+        ),
         [E2E_FIXTURES.profiles.migrationLimited]: profile(E2E_FIXTURES.users.migrationLimited, 'MYSQL_E2E_MIGRATION_LIMITED_PASSWORD'),
       }),
     }),
@@ -142,6 +179,50 @@ function serverEnvironment(configPath, profile, secrets) {
 
 function migrationAdministrationEnabled(profile) {
   return profile === E2E_FIXTURES.profiles.migrationAdmin || profile === E2E_FIXTURES.profiles.migrationLimited;
+}
+
+function verifyProfile(profile, environment) {
+  return new Promise((resolveVerification, rejectVerification) => {
+    const child = spawn(process.execPath, [serverEntrypoint, 'verify-config', '--profile', profile], {
+      cwd: repositoryRoot,
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    const timeout = setTimeout(() => {
+      child.kill();
+      rejectVerification(failure());
+    }, responseTimeoutMs);
+    const append = (stream, value) => {
+      const next = stream === 'stdout' ? stdout + value : stderr + value;
+      if (next.length > maximumAuditLineLength) {
+        child.kill();
+        rejectVerification(failure());
+        return;
+      }
+      if (stream === 'stdout') stdout = next;
+      else stderr = next;
+    };
+
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (value) => append('stdout', value));
+    child.stderr.on('data', (value) => append('stderr', value));
+    child.once('error', () => {
+      clearTimeout(timeout);
+      rejectVerification(failure());
+    });
+    child.once('close', (exitCode, signal) => {
+      clearTimeout(timeout);
+      if (signal !== null) {
+        rejectVerification(failure());
+        return;
+      }
+      resolveVerification(Object.freeze({ exitCode, stderr, stdout }));
+    });
+  });
 }
 
 function createStdioClient(profile, environment) {
@@ -313,6 +394,7 @@ class CleanupRegistry {
 export class E2eHarness {
   #cleanup = new CleanupRegistry();
   #clients = new Map();
+  #configPath;
   #profiles;
   #runtime;
 
@@ -357,6 +439,36 @@ export class E2eHarness {
       password: this.#profiles.secrets.MYSQL_E2E_MIGRATION_EXECUTOR_PASSWORD,
       user: E2E_FIXTURES.users.migrationExecutor,
     });
+  }
+
+  async assertMigrationExecutorUsesCachingSha2Password() {
+    const connection = await this.connectBootstrap();
+    try {
+      const [rows] = await connection.execute('SELECT plugin FROM mysql.user WHERE User = ? AND Host = ? LIMIT 2', [
+        E2E_FIXTURES.users.migrationExecutor,
+        '%',
+      ]);
+      if (!Array.isArray(rows) || rows.length !== 1 || rows[0].plugin !== 'caching_sha2_password') throw failure();
+    } finally {
+      await connection.end().catch(() => undefined);
+    }
+  }
+
+  async assertMigrationExecutorTlsProfile() {
+    if (this.#configPath === undefined) throw failure();
+    const environment = serverEnvironment(this.#configPath, E2E_FIXTURES.profiles.migrationExecutor, this.#profiles.secrets);
+    const verified = await verifyProfile(E2E_FIXTURES.profiles.migrationExecutor, environment);
+    if (verified.exitCode !== 0) throw failure('The verified TLS profile did not exit successfully.');
+    if (verified.stdout !== '') throw failure('The verified TLS profile returned unexpected standard output.');
+    if (verified.stderr !== 'MySQL MCP profile connectivity verified.\n')
+      throw failure('The verified TLS profile returned an unexpected success contract.');
+
+    const untrusted = await verifyProfile(E2E_FIXTURES.profiles.migrationExecutorUntrusted, environment);
+    const expectedFailure =
+      'Unable to start MySQL MCP server: [MYSQL_CONNECTION_TLS_FAILED] TLS negotiation or verification failed. Verify trusted TLS material and the server identity.\n';
+    if (untrusted.exitCode !== 1) throw failure('The untrusted TLS profile did not fail as expected.');
+    if (untrusted.stdout !== '') throw failure('The untrusted TLS profile returned unexpected standard output.');
+    if (untrusted.stderr !== expectedFailure) throw failure('The untrusted TLS profile did not return the redacted TLS diagnostic.');
   }
 
   async assertTableExists(table) {
@@ -428,8 +540,9 @@ export class E2eHarness {
     this.#cleanup.defer(() => rm(directory, { recursive: true, force: true }));
     const configPath = join(directory, 'profiles.json');
     await writeFile(configPath, `${JSON.stringify(this.#profiles.document, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    this.#configPath = configPath;
 
-    for (const profile of Object.values(E2E_FIXTURES.profiles)) {
+    for (const profile of mcpProfileNames) {
       const client = createStdioClient(profile, serverEnvironment(configPath, profile, this.#profiles.secrets));
       this.#clients.set(profile, client);
       this.#cleanup.defer(() => client.close());
@@ -452,6 +565,7 @@ export class E2eHarness {
       user: this.#runtime.bootstrap.user,
       password: this.#runtime.bootstrap.password,
       database: this.#runtime.database,
+      ssl: { ca: this.#runtime.tls.ca, rejectUnauthorized: true },
     };
   }
 
