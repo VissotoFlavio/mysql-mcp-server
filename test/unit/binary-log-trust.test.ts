@@ -20,6 +20,7 @@ interface Response {
 }
 
 interface ConnectedApplicationOptions {
+  readonly binaryLogValues?: Readonly<{ binaryLoggingEnabled: unknown; trustFunctionCreatorsEnabled: unknown }>;
   readonly enabled?: boolean;
   readonly initialEnabled?: boolean;
   readonly ignoreSet?: boolean;
@@ -51,7 +52,15 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
               query.sql ===
               'SELECT @@GLOBAL.log_bin AS binaryLoggingEnabled, @@GLOBAL.log_bin_trust_function_creators AS trustFunctionCreatorsEnabled'
             )
-              return [[{ binaryLoggingEnabled: 1, trustFunctionCreatorsEnabled: trustEnabled ? 1 : 0 }], []];
+              return [
+                [
+                  options.binaryLogValues ?? {
+                    binaryLoggingEnabled: 1,
+                    trustFunctionCreatorsEnabled: trustEnabled ? 1 : 0,
+                  },
+                ],
+                [],
+              ];
             if (query.sql === 'SET GLOBAL log_bin_trust_function_creators = 0' || query.sql === 'SET GLOBAL log_bin_trust_function_creators = 1') {
               executeCalls += 1;
               executeOptions = query;
@@ -126,6 +135,52 @@ test('inspects only the safe prerequisite booleans', async () => {
     assert.equal(context.executeCalls, 0);
   } finally {
     await context.application.close();
+  }
+});
+
+test('normalizes only the known MySQL boolean representations', async () => {
+  const accepted = [
+    {
+      input: { binaryLoggingEnabled: true, trustFunctionCreatorsEnabled: false },
+      expected: { binaryLoggingEnabled: true, trustFunctionCreatorsEnabled: false },
+    },
+    {
+      input: { binaryLoggingEnabled: 1, trustFunctionCreatorsEnabled: 0 },
+      expected: { binaryLoggingEnabled: true, trustFunctionCreatorsEnabled: false },
+    },
+    {
+      input: { binaryLoggingEnabled: '1', trustFunctionCreatorsEnabled: '0' },
+      expected: { binaryLoggingEnabled: true, trustFunctionCreatorsEnabled: false },
+    },
+    {
+      input: { binaryLoggingEnabled: 'ON', trustFunctionCreatorsEnabled: 'OFF' },
+      expected: { binaryLoggingEnabled: true, trustFunctionCreatorsEnabled: false },
+    },
+  ];
+
+  for (const { input: binaryLogValues, expected } of accepted) {
+    const context = await connectedApplication({ binaryLogValues });
+    try {
+      const response = await context.request('tools/call', { name: 'inspect_binary_log_trust', arguments: {} });
+      assert.equal(response.result?.isError, undefined);
+      assert.deepEqual(response.result?.structuredContent, expected);
+    } finally {
+      await context.application.close();
+    }
+  }
+
+  for (const binaryLogValues of [
+    { binaryLoggingEnabled: 'enabled', trustFunctionCreatorsEnabled: 'OFF' },
+    { binaryLoggingEnabled: 'ON', trustFunctionCreatorsEnabled: 'disabled' },
+  ]) {
+    const context = await connectedApplication({ binaryLogValues });
+    try {
+      const response = await context.request('tools/call', { name: 'inspect_binary_log_trust', arguments: {} });
+      assert.equal(response.result?.isError, true);
+      assert.equal((response.result?.structuredContent as Record<string, unknown>).code, 'MYSQL_MIGRATION_ADMIN_FAILED');
+    } finally {
+      await context.application.close();
+    }
   }
 });
 

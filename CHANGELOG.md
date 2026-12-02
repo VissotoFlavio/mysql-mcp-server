@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#272 — fix: normalize MySQL binary-log boolean metadata](https://github.com/VissotoFlavio/mysql-mcp-server/issues/272): accepts only the native, numeric, and textual MySQL boolean representations for the two safe binary-log prerequisite variables while retaining fail-closed handling for all other values.
+
 - [#261 — feat: add bounded binary-log trigger prerequisite control](https://github.com/VissotoFlavio/mysql-mcp-server/issues/261): adds independently enabled inspection and confirmed, preflighted, verified transitions for only `log_bin_trust_function_creators`.
 
 - [#260 — feat: add column-scoped migration privileges and revocation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/260): extends structured migration grants to existing column sets and adds independently enabled, confirmed, audited, redacted privilege revocation at schema, table, and column scope.

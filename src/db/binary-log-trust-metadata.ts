@@ -19,8 +19,8 @@ export interface BinaryLogTrustPrerequisite {
 }
 
 function booleanValue(value: unknown): boolean {
-  if (value === 0 || value === false) return false;
-  if (value === 1 || value === true) return true;
+  if (value === 0 || value === '0' || value === false || value === 'OFF') return false;
+  if (value === 1 || value === '1' || value === true || value === 'ON') return true;
   throw new MigrationAdministrationExecutionError(false);
 }
 
