@@ -33,7 +33,19 @@ Each profile requires `host`, `database`, `user`, and exactly one password sourc
 - `passwordEnv` is the recommended name of an externally supplied environment variable. The variable's value is read only at process start and is never written to output.
 - `password` is an optional local secret written by the wizard only after a hidden prompt and confirmation. Keep the standard file local and private; on POSIX the server rejects a profile file readable by group or other users.
 
-Optional numeric fields are `port`, `poolLimit`, `queueLimit`, `connectTimeoutMs`, `queryTimeoutMs`, and `idleTimeoutMs`; they use the same bounds and defaults as the direct environment variables below. Optional `tls` fields are `enabled`, `caFile`, `certFile`, and `keyFile`. Certificate files require `enabled: true`; peer verification is always enabled.
+Optional numeric fields are `port`, `poolLimit`, `queueLimit`, `connectTimeoutMs`, `queryTimeoutMs`, and `idleTimeoutMs`; they use the same bounds and defaults as the direct environment variables below. Optional `tls` fields are `enabled`, `caFile`, `certFile`, and `keyFile`. Certificate files require `enabled: true`; a client certificate and private key must be supplied together. TLS always verifies both the trusted certificate chain and the server hostname identity.
+
+### Verified TLS for migration administration
+
+The `init-config` wizard offers an optional verified TLS path. It records only local file references; it never reads certificate files, connects to MySQL, or creates database users, grants, schemas, or data. Choose TLS for a remote migration-administration profile, then provide:
+
+- a CA file when the server uses a private CA; leave it blank only when the issuing CA is already trusted by the operating system;
+- a client certificate and matching private key only when the MySQL server requires mutual TLS;
+- a `host` value that matches a DNS or IP Subject Alternative Name in the server certificate.
+
+Keep profile, CA, certificate, and private-key files local and readable only by the intended operating-system account. On POSIX, the MCP rejects a profile file accessible by group or other users. Use similarly restrictive permissions and ACLs for all TLS material on every platform.
+
+The MCP does not support disabling certificate or hostname validation, accepting arbitrary TLS options, or insecure public-key retrieval as a workaround for password authentication. Resolve a failed secure bootstrap with the database operator instead.
 
 For a centrally managed local file, set `MYSQL_MCP_CONFIG_FILE` to an absolute local path. The server requires a regular, non-symlink file and applies the same POSIX privacy check. `init-config` and `remove-config` intentionally never write or delete this override.
 
@@ -62,6 +74,24 @@ Existing automation can continue to provide direct environment configuration. If
 | `MYSQL_TLS_KEY_FILE`            | No       | —       | Local client key path when TLS is enabled.         |
 
 There are no `MYSQL_DML_ENABLED`, `MYSQL_DDL_ENABLED`, destructive-operation flags, schema allowlists, or metadata-completeness attestations. Legacy variables are ignored for compatibility and should be removed from launch configuration.
+
+## Profile roles
+
+Use separate accounts and profiles for separate operating responsibilities:
+
+- **Read-only**: discovery, description, bounded reads, and query planning only.
+- **Runtime/write**: the normal bounded DML and DDL surface, with only the MySQL privileges needed by the application operation.
+- **Migration administration**: the dedicated administrative profile that enables principal creation, grants, or triggers. Prefer verified TLS and grant only the narrow MySQL privileges required for that operation.
+- **Emergency access**: a temporary break-glass process controlled outside the MCP. Do not store it as the default profile, enable it permanently, or use it to bypass certificate verification.
+
+Run `mysql-mcp-server verify-config --profile <name>` after local setup. It opens and closes one connection without reading rows or mutating MySQL. Its redacted connection diagnostics are:
+
+| Code                                     | Safe action                                                                                                      |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `MYSQL_CONNECTION_TLS_FAILED`            | Check the trusted CA, matching certificate/key pair, and server certificate identity with the database operator. |
+| `MYSQL_CONNECTION_AUTHENTICATION_FAILED` | Check the locally supplied credential and the server's authentication requirements without exposing either.      |
+| `MYSQL_CONNECTION_NETWORK_FAILED`        | Check routing, firewall, port exposure, and MySQL availability.                                                  |
+| `MYSQL_CONNECTION_FAILED`                | Treat the cause as unclassified and inspect only local configuration and operator-approved diagnostics.          |
 
 ## Migration-administration capabilities
 

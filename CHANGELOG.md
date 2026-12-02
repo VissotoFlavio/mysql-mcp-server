@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [#251 — guide TLS migration profile bootstrap](https://github.com/VissotoFlavio/mysql-mcp-server/issues/251): adds optional verified TLS setup to the local-profile wizard and documents role separation, secure certificate handling, and redacted connectivity diagnosis.
+
 - [#250 — add redacted verify-config connection diagnostics](https://github.com/VissotoFlavio/mysql-mcp-server/issues/250): classifies explicit connectivity verification failures into stable TLS, authentication, network, or generic codes without emitting driver text or connection details.
 
 - [#249 — enforce verified TLS profile contract](https://github.com/VissotoFlavio/mysql-mcp-server/issues/249): requires TLS hostname identity verification and a complete client certificate/key pair before the MySQL driver is initialized.
