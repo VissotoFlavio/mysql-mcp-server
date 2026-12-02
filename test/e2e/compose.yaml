@@ -5,6 +5,8 @@ services:
     command:
       - |
         umask 077
+        # The MySQL service runs as a different container user and needs traversal only.
+        chmod 711 /tls
         openssl genrsa -out /tls/ca-key.pem 2048
         openssl req -x509 -new -sha256 -days 1 -key /tls/ca-key.pem -subj '/CN=mysql-mcp-e2e-ca' -out /tls/ca.pem
         openssl genrsa -out /tls/server-key.pem 2048
@@ -14,6 +16,8 @@ services:
         openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj '/CN=mysql-mcp-e2e-untrusted-ca' -keyout /tls/untrusted-key.pem -out /tls/untrusted-ca.pem
         rm -f /tls/ca-key.pem /tls/ca.srl /tls/server-request.pem /tls/server-extensions.cnf /tls/untrusted-key.pem
         chown mysql:mysql /tls/ca.pem /tls/server-cert.pem /tls/server-key.pem
+        # CAs are public test trust anchors; private keys remain inaccessible to the runner.
+        chmod 644 /tls/ca.pem /tls/untrusted-ca.pem
         chmod 600 /tls/server-key.pem
     volumes:
       - type: bind
