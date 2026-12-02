@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-02
+
 - [#252 — cover TLS migration bootstrap in disposable E2E](https://github.com/VissotoFlavio/mysql-mcp-server/issues/252): requires verified TLS in the disposable MySQL runtime and verifies a `caching_sha2_password` migration principal through real MCP and CLI paths.
 
 - [#251 — guide TLS migration profile bootstrap](https://github.com/VissotoFlavio/mysql-mcp-server/issues/251): adds optional verified TLS setup to the local-profile wizard and documents role separation, secure certificate handling, and redacted connectivity diagnosis.
