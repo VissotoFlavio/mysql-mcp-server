@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-01
+
+- [#237 — gate release candidates on E2E validation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/237): runs disposable MySQL E2E in release pull request CI, supports `rp retest`, and requires a successful E2E check for the candidate's exact source commit.
+
+- [#235 — cover migration administration end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/235): verifies principal creation, privilege effects, all six trigger timing/event combinations, and sanitized audit and error outcomes on disposable MySQL. Fixes MySQL 8.4 compatibility for account passwords and trigger creation.
+
+- [#236 — task: cover destructive DDL MCP capabilities and recovery cleanup end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/236): exercises truncate, index/view/table/column/schema removal and cleanup recovery through real MCP stdio against disposable MySQL fixtures. It also accepts MySQL's variable `DROP SCHEMA` object count only when post-execution metadata confirms the schema is absent, with sanitized audit/error coverage.
+
+- [#234 — task: cover schema and structural DDL MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/234): exercises isolated schema creation, tables, views, indexes, column evolution, table rename and foreign-key lifecycle through real MCP stdio against disposable MySQL fixtures, with metadata verification and sanitized audit/error coverage.
+
+- [#230 — task: cover DML MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/230): exercises insert, bounded update/delete previews and writes, zero-match handling, bounded read verification, rejected input, redacted audit events and no-automatic-retry outcomes through real MCP stdio against disposable MySQL fixtures.
+
+- [#233 — task: cover connectivity and read-only MCP capabilities end to end](https://github.com/VissotoFlavio/mysql-mcp-server/issues/233): runs profile-based discovery, description, relationship, bounded query and EXPLAIN coverage through real MCP stdio against disposable relational fixtures, including rejected query shapes and sanitized database errors.
+
+- [#232 — task: build real MCP stdio E2E harness with ephemeral profiles](https://github.com/VissotoFlavio/mysql-mcp-server/issues/232): adds a reusable built-server harness that provisions isolated reader, writer/DDL and migration-administration profiles with synthetic secrets, drives each profile through MCP stdio, provides deterministic fixtures and cleanup registration, and redacts failure diagnostics.
+
+- [#231 — task: provision disposable MySQL runtime for local E2E development](https://github.com/VissotoFlavio/mysql-mcp-server/issues/231): adds a Docker Compose MySQL 8.4 runtime and an explicit local lifecycle check that generates ephemeral credentials, verifies an isolated anchor connection, and removes containers, networks and volumes.
+
+- [#224 — task: add declarative migration triggers](https://github.com/VissotoFlavio/mysql-mcp-server/issues/224): registers opt-in `create_append_only_trigger` for all MySQL `BEFORE`/`AFTER` and `INSERT`/`UPDATE`/`DELETE` combinations. Callers declare source, destination and mappings; the MCP builds only a canonical row-level `INSERT` body with exact metadata preflight, target-bound confirmation, redacted audit and safe outcomes.
+
+- [#223 — task: add structured migration grants](https://github.com/VissotoFlavio/mysql-mcp-server/issues/223): registers opt-in `grant_migration_privileges` for one existing account and one existing schema/table target. The tool accepts structurally valid privilege names without a business allowlist, while retaining canonical SQL, preflight, target-bound confirmation, redacted audit and safe outcomes.
+
+- [#222 — task: add bounded migration-principal creation tool](https://github.com/VissotoFlavio/mysql-mcp-server/issues/222): registers opt-in `create_migration_principal` with strict account input, a local credential reference, target-bound confirmation, exact absence preflight, prepared password parameter, redacted audit, and safe conflict/permission/unknown outcomes. MySQL host wildcards remain available when chosen by the operator.
+
+- [#221 — task: establish migration-administration security and audit foundation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/221): adds disabled-by-default, independent migration-administration capability configuration, strict server-resolved password references, deterministic target-bound confirmation and redacted audit/outcome contracts. No principal, grant or trigger tool is registered by this task.
+
 ## 0.21.0 - 2026-11-30
 
 - [#216 — task: add cross-platform local MCP profiles](https://github.com/VissotoFlavio/mysql-mcp-server/issues/216): adds a per-user, strict local profile file, an interactive `init-config` wizard, explicit connectivity verification and safe profile removal. Complete direct environment configuration remains supported for automation; profile configuration never changes database users, grants, schema, or data.

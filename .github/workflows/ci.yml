@@ -9,16 +9,20 @@ on:
     branches:
       - develop
       - master
+  issue_comment:
+    types:
+      - created
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'issue_comment' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'issue_comment' }}
 
 jobs:
   validate:
+    if: github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -48,3 +52,76 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  release-e2e:
+    name: Release E2E
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'master' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the release source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run E2E against disposable MySQL
+        run: npm run test:e2e:runtime
+
+  retest-release:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      github.event.comment.body == 'rp retest' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      pull-requests: read
+    concurrency:
+      group: release-retest-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Rerun release pull request CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST_NUMBER: ${{ github.event.issue.number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          pull_request="$(gh api "repos/$REPOSITORY/pulls/$PULL_REQUEST_NUMBER")"
+          if ! jq --exit-status --arg repository "$REPOSITORY" \
+            '.state == "open" and .base.ref == "master" and
+             (.head.ref | startswith("release/")) and .head.repo.full_name == $repository and
+             (.head.sha | test("^[0-9a-f]{40}$"))' <<<"$pull_request" >/dev/null; then
+            echo 'This retest command applies to open same-repository release pull requests targeting master.'
+            exit 0
+          fi
+
+          head_branch="$(jq --raw-output '.head.ref' <<<"$pull_request")"
+          source_sha="$(jq --raw-output '.head.sha' <<<"$pull_request")"
+          runs="$(gh api --method GET "repos/$REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f branch="$head_branch" -f head_sha="$source_sha" -F per_page=1)"
+          if [[ "$(jq --raw-output '.workflow_runs[0].status // empty' <<<"$runs")" != completed ]]; then
+            echo 'The current release commit has no completed CI run to rerun.'
+            exit 0
+          fi
+          run_id="$(jq --exit-status --raw-output --arg source_sha "$source_sha" \
+            '.workflow_runs[0] | select(.head_sha == $source_sha) | .id | numbers' <<<"$runs")"
+          gh api --method POST "repos/$REPOSITORY/actions/runs/$run_id/rerun" >/dev/null
+          echo 'Requested a rerun of CI for the current release commit.'

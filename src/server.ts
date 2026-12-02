@@ -12,13 +12,20 @@ import type { DdlAuditWriter } from './db/ddl-audit.js';
 import type { DmlAuditWriter } from './db/dml-audit.js';
 import { createConnectionLayer, type ConnectionLayerBundle, type PoolFactory } from './db/pool.js';
 import { resolveProfileEnvironment } from './local-profiles.js';
+import {
+  loadMigrationAdministrationConfig,
+  type MigrationAdministrationAuditWriter,
+  type MigrationAdministrationConfig,
+} from './migration-administration.js';
 import { registerAlterTableAddColumnTool } from './tools/alter-table-add-column.js';
 import { registerAlterTableAddForeignKeyTool } from './tools/alter-table-add-foreign-key.js';
 import { registerAlterTableDropColumnTool } from './tools/alter-table-drop-column.js';
 import { registerAlterTableDropForeignKeyTool } from './tools/alter-table-drop-foreign-key.js';
 import { registerAlterTableModifyColumnTool } from './tools/alter-table-modify-column.js';
 import { registerAlterTableRenameColumnTool } from './tools/alter-table-rename-column.js';
+import { registerCreateAppendOnlyTriggerTool } from './tools/create-append-only-trigger.js';
 import { registerCreateIndexTool } from './tools/create-index.js';
+import { registerCreateMigrationPrincipalTool } from './tools/create-migration-principal.js';
 import { registerCreateSchemaTool } from './tools/create-schema.js';
 import { registerCreateTableTool } from './tools/create-table.js';
 import { registerCreateUniqueIndexTool } from './tools/create-unique-index.js';
@@ -32,6 +39,7 @@ import { registerDropSchemaTool } from './tools/drop-schema.js';
 import { registerDropTableTool } from './tools/drop-table.js';
 import { registerDropViewTool } from './tools/drop-view.js';
 import { registerExplainQueryTool } from './tools/explain.js';
+import { registerGrantMigrationPrivilegesTool } from './tools/grant-migration-privileges.js';
 import { registerInsertRowsTool } from './tools/insert-rows.js';
 import { registerReadOnlyQueryTool } from './tools/query.js';
 import { registerRenameTableTool } from './tools/rename-table.js';
@@ -53,10 +61,12 @@ export interface McpApplicationOptions {
   readonly readFile?: ReadFile;
   readonly dmlAuditWriter?: DmlAuditWriter;
   readonly ddlAuditWriter?: DdlAuditWriter;
+  readonly migrationAdministrationAuditWriter?: MigrationAdministrationAuditWriter;
 }
 
 export interface McpApplication {
   readonly mysql: ConnectionLayerBundle;
+  readonly migrationAdministration: MigrationAdministrationConfig;
   readonly server: McpServer;
   close(): Promise<void>;
 }
@@ -82,7 +92,9 @@ export function bindTransportLifecycle(application: McpApplication, transport: S
 }
 
 export function createMcpApplication(options: McpApplicationOptions = {}): McpApplication {
-  const mysql = createConnectionLayer(options);
+  const environment = options.environment ?? process.env;
+  const migrationAdministration = loadMigrationAdministrationConfig(environment);
+  const mysql = createConnectionLayer({ ...options, environment });
   const server = new McpServer(SERVER_INFO);
   registerDiscoveryTools(server, mysql);
   registerDescribeTableTool(server, mysql);
@@ -92,6 +104,27 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   registerDmlPreviewTools(server, mysql);
   registerUpdateRowsTool(server, mysql);
   registerDeleteRowsTool(server, mysql);
+  if (migrationAdministration.enabled.create_migration_principal) {
+    registerCreateMigrationPrincipalTool(server, mysql, {
+      configuration: migrationAdministration,
+      environment,
+      auditWriter: options.migrationAdministrationAuditWriter,
+    });
+  }
+  if (migrationAdministration.enabled.grant_migration_privileges) {
+    registerGrantMigrationPrivilegesTool(server, mysql, {
+      configuration: migrationAdministration,
+      environment,
+      auditWriter: options.migrationAdministrationAuditWriter,
+    });
+  }
+  if (migrationAdministration.enabled.create_append_only_trigger) {
+    registerCreateAppendOnlyTriggerTool(server, mysql, {
+      configuration: migrationAdministration,
+      environment,
+      auditWriter: options.migrationAdministrationAuditWriter,
+    });
+  }
   registerCreateSchemaTool(server, mysql);
   registerCreateTableTool(server, mysql);
   registerCreateViewTool(server, mysql);
@@ -112,6 +145,7 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
 
   return Object.freeze({
     mysql,
+    migrationAdministration,
     server,
     async close(): Promise<void> {
       try {

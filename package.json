@@ -1,6 +1,6 @@
 {
   "name": "mysql-mcp-server",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": true,
   "description": "Secure direct MySQL connection layer for an MCP server.",
   "type": "module",
@@ -33,6 +33,7 @@
     "start": "node dist/server.js",
     "test": "tsx --test \"test/unit/**/*.test.ts\"",
     "test:integration": "node -e \"if (process.env.MYSQL_INTEGRATION_TEST !== 'true') throw new Error('Set MYSQL_INTEGRATION_TEST=true to run integration tests.');\" && tsx --test \"test/integration/**/*.test.ts\"",
+    "test:e2e:runtime": "npm run build && node test/e2e/local-mysql-runtime.mjs",
     "test:package-smoke": "node test/package-smoke.mjs"
   },
   "dependencies": {

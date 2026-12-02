@@ -1,14 +1,16 @@
 # MySQL MCP Server
 
-An MCP server for bounded, structured MySQL discovery, DML, and DDL. It creates canonical statements from validated tool input; it does not expose arbitrary SQL, dynamic connections, or credential and grant management.
+An MCP server for bounded, structured MySQL discovery, DML, DDL, and narrowly scoped migration administration. It creates canonical statements from validated tool input; it does not expose arbitrary SQL, dynamic connections, or raw credential handling.
 
 ![MySQL MCP Server](assets/illustration.png)
 
 ## Runtime behavior
 
-All structured tools are advertised at startup. There are no local DML/DDL opt-ins, destructive-operation flags, metadata-completeness attestations, confirmation tokens, or schema allowlists.
+All current structured DML and DDL tools are advertised at startup. There are no local DML/DDL opt-ins, destructive-operation flags, metadata-completeness attestations, confirmation tokens, or schema allowlists for those existing tools.
 
-MySQL is the authorization boundary. The configured account must have the appropriate privileges; the server never grants, elevates, or changes those permissions. It continues to validate identifiers, bound input and output, validate relevant metadata, audit mutations, and avoid automatic retry after an uncertain write.
+MySQL is the authorization boundary. The configured account must have the appropriate privileges; the existing MCP surface never grants, elevates, or changes those permissions. It continues to validate identifiers, bound input and output, validate relevant metadata, audit mutations, and avoid automatic retry after an uncertain write.
+
+The package includes three disabled-by-default migration-administration tools: `create_migration_principal` creates one absent account from a local credential reference, `grant_migration_privileges` grants structurally valid MySQL privilege names on one existing schema or table, and `create_append_only_trigger` creates one fully declarative row-level trigger with a canonical `INSERT` body. Their dedicated opt-ins, confirmations and redacted-audit contracts are documented in [configuration](docs/configuration.md).
 
 For example:
 
@@ -18,6 +20,9 @@ For example:
 - `drop_view`: `{ schema, view, reason }`
 - `alter_table_drop_column`: `{ schema, table, column, reason }`
 - `drop_schema`: `{ schema, reason }`
+- `create_migration_principal`: `{ user, host, credentialReference, confirmation }` when its dedicated opt-in is enabled
+- `grant_migration_privileges`: `{ user, host, privileges, target, confirmation }` when its dedicated opt-in is enabled
+- `create_append_only_trigger`: `{ trigger, timing, event, source, destination, mappings, confirmation }` when its dedicated opt-in is enabled
 
 Preview tools remain read-only helpers, but do not issue execution tokens and are not required before update or delete.
 
@@ -48,3 +53,9 @@ npm test
 ```
 
 Integration tests require separate explicit environment guards and a disposable authorized target. Those test guards are not runtime capability settings.
+
+### Local E2E runtime
+
+With Docker running, `npm run test:e2e:runtime` builds the MCP, starts a disposable MySQL 8.4 service, and exercises the built server through real MCP stdio processes. It generates temporary reader, writer/DDL, and migration-administration profiles and secrets. The suite covers connection and discovery, bounded queries and EXPLAIN, DML previews and writes, structural and destructive DDL, account creation, privilege grants, and all six trigger timing/event combinations. It verifies post-operation state and sanitized audit and error contracts, then removes the test profiles, processes, users, schemas, container, network, and volumes. It never reads local MCP profiles or external database configuration.
+
+See the [release E2E guide](docs/release-e2e.md) for the CI and candidate workflow and a map of MCP tools to scenarios.

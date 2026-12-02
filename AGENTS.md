@@ -22,10 +22,11 @@
   Pull requests require `Closes #<issue-number>` except releases.
 - Before opening a PR, inspect the final diff, run relevant validation and
   update `CHANGELOG.md` when a change is release-facing.
-- CI validates pull requests and may generate approved package candidates; it
-  never connects to a production database, mutates schema or data, or publishes
-  an npm package. Keep permissions minimal and secrets out of source control,
-  logs and pull requests.
+- CI validates pull requests and may generate approved package candidates.
+  Release E2E may mutate only the disposable MySQL instance it provisions on
+  its own runner. CI must never access external or production databases or
+  publish an npm package. Keep permissions minimal and secrets out of source
+  control, logs and pull requests.
 - Merge, release publication, database mutation and infrastructure changes
   require explicit user authorization.
 

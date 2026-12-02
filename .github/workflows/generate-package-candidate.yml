@@ -99,11 +99,13 @@ jobs:
     if: needs.resolve.outputs.accepted == 'true'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
       package_name: ${{ steps.pack.outputs.package_name }}
       version: ${{ steps.metadata.outputs.candidate_version }}
+      release_e2e_outcome: ${{ steps.release-e2e.outcome }}
     steps:
       - name: Check out candidate source
         uses: actions/checkout@v4
@@ -129,6 +131,35 @@ jobs:
              (.head.ref | startswith("release/") or startswith("hotfix/")) and
              .head.repo.full_name == $repository and
              .head.sha == $source_sha' >/dev/null
+
+      - id: release-e2e
+        name: Verify Release E2E for the source commit
+        if: startsWith(needs.resolve.outputs.head_branch, 'release/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ needs.resolve.outputs.head_branch }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+
+          fail() {
+            echo '::error::The source commit needs a successful Release E2E check from its latest CI run.'
+            exit 1
+          }
+
+          runs="$(gh api --method GET "repos/$REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f branch="$HEAD_BRANCH" -f head_sha="$SOURCE_SHA" -F per_page=1)" || fail
+          run="$(jq --exit-status --compact-output --arg repository "$REPOSITORY" --arg source_sha "$SOURCE_SHA" \
+            '.workflow_runs[0] |
+             select(.head_sha == $source_sha and .head_repository.full_name == $repository and .status == "completed")' <<<"$runs")" || fail
+          run_id="$(jq --exit-status --raw-output '.id | numbers' <<<"$run")" || fail
+          attempt="$(jq --exit-status --raw-output '.run_attempt | numbers' <<<"$run")" || fail
+          jobs="$(gh api "repos/$REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100")" || fail
+
+          jq --exit-status --arg source_sha "$SOURCE_SHA" \
+            'any(.jobs[]; .name == "Release E2E" and .head_sha == $source_sha and .conclusion == "success")' <<<"$jobs" >/dev/null || fail
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -320,6 +351,7 @@ jobs:
           PUBLISH_RESULT: ${{ needs.publish.result }}
           PULL_REQUEST_NUMBER: ${{ needs.resolve.outputs.pull_request_number }}
           REPOSITORY: ${{ github.repository }}
+          RELEASE_E2E_OUTCOME: ${{ needs.validate.outputs.release_e2e_outcome }}
           REQUEST_ACCEPTED: ${{ needs.resolve.outputs.accepted }}
           REQUEST_ERROR: ${{ needs.resolve.outputs.error }}
           SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
@@ -342,7 +374,11 @@ jobs:
             elif [[ "$VALIDATE_RESULT" != success ]]; then
               title='Package candidate validation failed'
               stage=validation
-              reason='The candidate did not pass installation, formatting, lint, tests, build, or package validation.'
+              if [[ "$RELEASE_E2E_OUTCOME" == failure ]]; then
+                reason='The source commit needs a successful Release E2E check from its latest CI run.'
+              else
+                reason='The candidate did not pass installation, formatting, lint, tests, build, or package validation.'
+              fi
             else
               title='Package candidate publication failed'
               stage=publication

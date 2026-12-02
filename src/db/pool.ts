@@ -2,13 +2,20 @@ import type { ExecuteValues } from 'mysql2';
 import mysql, { type Pool, type PoolConnection, type PoolOptions, type QueryResult, type QueryValues } from 'mysql2/promise';
 
 import { loadConnectionConfig, type ConnectionConfig, type Environment, type ReadFile } from '../config.js';
+import {
+  MigrationAdministrationDriverError,
+  MigrationAdministrationExecutionError,
+  MigrationAdministrationInputError,
+} from '../migration-administration.js';
 import { normalizeAlterTableAddColumnInput, type AlterTableAddColumnInput } from '../tools/alter-table-add-column-input.js';
 import { normalizeAlterTableAddForeignKeyInput, type AlterTableAddForeignKeyInput } from '../tools/alter-table-add-foreign-key-input.js';
 import { normalizeAlterTableDropColumnInput, type AlterTableDropColumnInput } from '../tools/alter-table-drop-column-input.js';
 import { normalizeAlterTableDropForeignKeyInput, type AlterTableDropForeignKeyInput } from '../tools/alter-table-drop-foreign-key-input.js';
 import { normalizeAlterTableModifyColumnInput, type AlterTableModifyColumnInput } from '../tools/alter-table-modify-column-input.js';
 import { normalizeAlterTableRenameColumnInput, type AlterTableRenameColumnInput } from '../tools/alter-table-rename-column-input.js';
+import { normalizeCreateAppendOnlyTriggerInput, type CreateAppendOnlyTriggerInput } from '../tools/create-append-only-trigger-input.js';
 import { normalizeCreateIndexInput, type CreateIndexInput } from '../tools/create-index-input.js';
+import { normalizeCreateMigrationPrincipalInput, type CreateMigrationPrincipalInput } from '../tools/create-migration-principal-input.js';
 import { normalizeCreateSchemaInput, type CreateSchemaInput } from '../tools/create-schema-input.js';
 import { normalizeCreateTableInput, type CreateTableInput } from '../tools/create-table-input.js';
 import { normalizeCreateUniqueIndexInput, type CreateUniqueIndexInput } from '../tools/create-unique-index-input.js';
@@ -18,6 +25,7 @@ import { normalizeDropIndexInput, type DropIndexInput } from '../tools/drop-inde
 import { normalizeDropSchemaInput, type DropSchemaInput } from '../tools/drop-schema-input.js';
 import { normalizeDropTableInput, type DropTableInput } from '../tools/drop-table-input.js';
 import { normalizeDropViewInput, type DropViewInput } from '../tools/drop-view-input.js';
+import { normalizeGrantMigrationPrivilegesInput, type GrantMigrationPrivilegesInput } from '../tools/grant-migration-privileges-input.js';
 import { normalizeRenameTableInput, type RenameTableInput } from '../tools/rename-table-input.js';
 import { normalizeTruncateTableInput, type TruncateTableInput } from '../tools/truncate-table-input.js';
 
@@ -54,12 +62,17 @@ import {
 } from './dml-builder.js';
 import { sanitizeDmlDriverCode } from './dml-error-codes.js';
 import { validateDropSchemaMetadata, verifyDropSchemaMetadata } from './metadata.js';
+import { buildGrantMigrationPrivilegesStatement } from './migration-grant-builder.js';
+import { buildCreateMigrationPrincipalStatement } from './migration-principal-builder.js';
+import { buildCreateAppendOnlyTriggerStatement } from './migration-trigger-builder.js';
 import {
   assertAlterTableAddColumnSql,
   assertAlterTableAddForeignKeySql,
   assertAlterTableModifyColumnSql,
   assertAlterTableRenameColumnSql,
   assertCreateIndexSql,
+  assertCreateAppendOnlyTriggerSql,
+  assertCreateMigrationPrincipalSql,
   assertCreateSchemaSql,
   assertCreateUniqueIndexSql,
   assertDropIndexSql,
@@ -73,8 +86,10 @@ import {
   assertRenameTableSql,
   assertTruncateTableSql,
   assertDmlSql,
+  assertGrantMigrationPrivilegesSql,
   DdlPolicyError,
   DmlPolicyError,
+  MigrationAdministrationPolicyError,
   assertReadOnlySql,
 } from './sql-policy.js';
 
@@ -193,6 +208,34 @@ function safeDdlDriverCode(error: unknown): string | undefined {
       } catch {
         continue;
       }
+    }
+  } catch {
+    /* safe fallback */
+  }
+  return undefined;
+}
+
+function safeMigrationAdministrationDriverCode(error: unknown): string | undefined {
+  try {
+    if (typeof error !== 'object' || error === null) return undefined;
+    for (const key of ['code', 'errno']) {
+      if (!Object.hasOwn(error, key)) continue;
+      const code = String((error as Record<string, unknown>)[key]);
+      if (
+        [
+          'ER_ACCESS_DENIED_ERROR',
+          'ER_DBACCESS_DENIED_ERROR',
+          'ER_TABLEACCESS_DENIED_ERROR',
+          'ER_SPECIFIC_ACCESS_DENIED_ERROR',
+          '1044',
+          '1045',
+          '1142',
+          '1227',
+          'ER_CANNOT_USER',
+          '1396',
+        ].includes(code)
+      )
+        return code;
     }
   } catch {
     /* safe fallback */
@@ -322,14 +365,17 @@ export type CreateTableExecutionResult = Readonly<{
   warningStatus: number;
 }>;
 
-function normalizeCreateTableResult(result: unknown, expectedAffectedRows = 0): CreateTableExecutionResult {
+function normalizeCreateTableResult(result: unknown, expectedAffectedRows: number | undefined): CreateTableExecutionResult {
   try {
     if (typeof result !== 'object' || result === null || !Object.hasOwn(result, 'affectedRows') || !Object.hasOwn(result, 'warningStatus')) {
       throw new DdlResultError();
     }
     const record = result as Record<string, unknown>;
     if (
-      record.affectedRows !== expectedAffectedRows ||
+      typeof record.affectedRows !== 'number' ||
+      !Number.isSafeInteger(record.affectedRows) ||
+      record.affectedRows < 0 ||
+      (expectedAffectedRows !== undefined && record.affectedRows !== expectedAffectedRows) ||
       typeof record.warningStatus !== 'number' ||
       !Number.isSafeInteger(record.warningStatus) ||
       record.warningStatus < 0
@@ -361,6 +407,9 @@ declare const alterTableAddForeignKeyStatementBrand: unique symbol;
 declare const alterTableModifyColumnStatementBrand: unique symbol;
 declare const alterTableRenameColumnStatementBrand: unique symbol;
 declare const renameTableStatementBrand: unique symbol;
+declare const createAppendOnlyTriggerStatementBrand: unique symbol;
+declare const createMigrationPrincipalStatementBrand: unique symbol;
+declare const grantMigrationPrivilegesStatementBrand: unique symbol;
 
 export interface DmlStatement {
   readonly [dmlStatementBrand]: true;
@@ -416,6 +465,15 @@ export interface AlterTableRenameColumnStatement {
 }
 export interface RenameTableStatement {
   readonly [renameTableStatementBrand]: true;
+}
+export interface CreateAppendOnlyTriggerStatement {
+  readonly [createAppendOnlyTriggerStatementBrand]: true;
+}
+export interface CreateMigrationPrincipalStatement {
+  readonly [createMigrationPrincipalStatementBrand]: true;
+}
+export interface GrantMigrationPrivilegesStatement {
+  readonly [grantMigrationPrivilegesStatementBrand]: true;
 }
 
 export interface DmlConnectionLayer {
@@ -481,6 +539,12 @@ export interface DdlConnectionLayer {
   executeRenameTableWithOperationId(statement: RenameTableStatement): Promise<readonly [CreateTableExecutionResult, string]>;
 }
 
+export interface MigrationAdministrationConnectionLayer {
+  executeCreateAppendOnlyTrigger(statement: CreateAppendOnlyTriggerStatement): Promise<CreateTableExecutionResult>;
+  executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult>;
+  executeGrantMigrationPrivileges(statement: GrantMigrationPrivilegesStatement): Promise<CreateTableExecutionResult>;
+}
+
 export interface ConnectionLayer {
   readonly queryTimeoutMs: number;
   queryOptions(): Readonly<{ timeout: number }>;
@@ -495,6 +559,7 @@ export interface ConnectionLayer {
 export interface ConnectionLayerBundle extends ConnectionLayer {
   readonly dml: DmlConnectionLayer;
   readonly ddl: DdlConnectionLayer;
+  readonly migrationAdministration: MigrationAdministrationConnectionLayer;
 }
 
 interface DmlStatementData {
@@ -541,6 +606,64 @@ type DdlStatementData =
   | Readonly<{ operation: 'alter_table_rename_column'; sql: string; input: AlterTableRenameColumnInput }>
   | Readonly<{ operation: 'rename_table'; sql: string; input: RenameTableInput }>;
 const ddlStatementRegistry = new WeakMap<DdlStatement, DdlStatementData>();
+interface MigrationTriggerStatementData {
+  readonly sql: string;
+}
+const migrationTriggerStatementRegistry = new WeakMap<CreateAppendOnlyTriggerStatement, MigrationTriggerStatementData>();
+interface MigrationAdministrationStatementData {
+  readonly sql: string;
+  readonly values: readonly [string];
+}
+const migrationAdministrationStatementRegistry = new WeakMap<CreateMigrationPrincipalStatement, MigrationAdministrationStatementData>();
+interface MigrationGrantStatementData {
+  readonly sql: string;
+}
+const migrationGrantStatementRegistry = new WeakMap<GrantMigrationPrivilegesStatement, MigrationGrantStatementData>();
+
+/** Creates the sole executable CREATE TRIGGER capability from a declarative input. */
+export function createCreateAppendOnlyTriggerStatement(input: CreateAppendOnlyTriggerInput): CreateAppendOnlyTriggerStatement {
+  let normalized: CreateAppendOnlyTriggerInput;
+  let statementData: MigrationTriggerStatementData;
+  try {
+    normalized = normalizeCreateAppendOnlyTriggerInput(input);
+    statementData = buildCreateAppendOnlyTriggerStatement(normalized);
+  } catch {
+    throw new MigrationAdministrationPolicyError();
+  }
+  const statement = Object.freeze({}) as CreateAppendOnlyTriggerStatement;
+  migrationTriggerStatementRegistry.set(statement, Object.freeze(statementData));
+  return statement;
+}
+
+/** Creates the sole executable CREATE USER capability from normalized input and an internally resolved password. */
+export function createCreateMigrationPrincipalStatement(input: CreateMigrationPrincipalInput, password: string): CreateMigrationPrincipalStatement {
+  let normalized: CreateMigrationPrincipalInput;
+  let statementData: MigrationAdministrationStatementData;
+  try {
+    normalized = normalizeCreateMigrationPrincipalInput(input);
+    statementData = buildCreateMigrationPrincipalStatement(normalized, password);
+  } catch {
+    throw new MigrationAdministrationPolicyError();
+  }
+  const statement = Object.freeze({}) as CreateMigrationPrincipalStatement;
+  migrationAdministrationStatementRegistry.set(statement, Object.freeze(statementData));
+  return statement;
+}
+
+/** Creates the sole executable GRANT capability from validated schema- or table-scoped input. */
+export function createGrantMigrationPrivilegesStatement(input: GrantMigrationPrivilegesInput): GrantMigrationPrivilegesStatement {
+  let normalized: GrantMigrationPrivilegesInput;
+  let statementData: MigrationGrantStatementData;
+  try {
+    normalized = normalizeGrantMigrationPrivilegesInput(input);
+    statementData = buildGrantMigrationPrivilegesStatement(normalized);
+  } catch {
+    throw new MigrationAdministrationPolicyError();
+  }
+  const statement = Object.freeze({}) as GrantMigrationPrivilegesStatement;
+  migrationGrantStatementRegistry.set(statement, Object.freeze(statementData));
+  return statement;
+}
 
 /** Creates the capability-bound form of the option-limited CREATE SCHEMA statement. */
 export function createCreateSchemaStatement(input: CreateSchemaInput): CreateSchemaStatement {
@@ -1133,7 +1256,7 @@ export function createConnectionLayer({
       audit.markSubmitted();
       submitted = true;
       const [result] = await (exclusiveConnection ?? pool).execute({ sql: statementData.sql, timeout: config.queryTimeoutMs });
-      const normalizedResult = normalizeCreateTableResult(result, expected === 'create_schema' || expected === 'drop_schema' ? 1 : 0);
+      const normalizedResult = normalizeCreateTableResult(result, expected === 'create_schema' ? 1 : expected === 'drop_schema' ? undefined : 0);
       if (expected === 'drop_schema') {
         const dropSchemaInput = (statementData as Extract<DdlStatementData, { operation: 'drop_schema' }>).input;
         if (metadataLayer === undefined) throw new DdlResultError();
@@ -1164,6 +1287,111 @@ export function createConnectionLayer({
       if (exclusiveConnection !== undefined) {
         exclusiveConnection.release();
       }
+    }
+  }
+
+  async function executeCreateAppendOnlyTrigger(statement: CreateAppendOnlyTriggerStatement): Promise<CreateTableExecutionResult> {
+    let statementData: MigrationTriggerStatementData | undefined;
+    try {
+      if (typeof statement !== 'object' || statement === null || !migrationTriggerStatementRegistry.has(statement))
+        throw new MigrationAdministrationPolicyError();
+      statementData = migrationTriggerStatementRegistry.get(statement);
+      if (statementData === undefined) throw new MigrationAdministrationPolicyError();
+      assertCreateAppendOnlyTriggerSql(statementData.sql);
+    } catch {
+      throw new MigrationAdministrationInputError();
+    }
+
+    let submitted = false;
+    try {
+      submitted = true;
+      // MySQL does not support CREATE TRIGGER through the prepared-statement protocol.
+      const [result] = await pool.query({ sql: statementData.sql, timeout: config.queryTimeoutMs });
+      return normalizeCreateTableResult(result, 0);
+    } catch (error) {
+      if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
+        throw new MigrationAdministrationExecutionError(submitted);
+      if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
+      throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
+    }
+  }
+
+  async function executeCreateMigrationPrincipal(statement: CreateMigrationPrincipalStatement): Promise<CreateTableExecutionResult> {
+    let statementData: MigrationAdministrationStatementData | undefined;
+    try {
+      if (typeof statement !== 'object' || statement === null || !migrationAdministrationStatementRegistry.has(statement))
+        throw new MigrationAdministrationPolicyError();
+      statementData = migrationAdministrationStatementRegistry.get(statement);
+      if (statementData === undefined) throw new MigrationAdministrationPolicyError();
+      assertCreateMigrationPrincipalSql(statementData.sql);
+    } catch {
+      throw new MigrationAdministrationInputError();
+    }
+
+    let connection: PoolConnection | undefined;
+    let submitted = false;
+    try {
+      connection = await pool.getConnection();
+      const [rows] = await connection.query({
+        sql: 'SELECT @@SESSION.sql_mode AS sqlMode, @@SESSION.character_set_client AS characterSet',
+        timeout: config.queryTimeoutMs,
+      });
+      const settings = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined;
+      if (
+        typeof settings !== 'object' ||
+        settings === null ||
+        !('sqlMode' in settings) ||
+        typeof settings.sqlMode !== 'string' ||
+        !('characterSet' in settings) ||
+        settings.characterSet !== 'utf8mb4'
+      ) {
+        throw new MigrationAdministrationExecutionError(false);
+      }
+      const password = statementData.values[0];
+      // CREATE USER requires a literal password. Escape for the same connection that will send it.
+      const passwordLiteral = settings.sqlMode.split(',').includes('NO_BACKSLASH_ESCAPES')
+        ? "'" + password.replaceAll("'", "''") + "'"
+        : mysql.escape(password);
+      const sql = statementData.sql.slice(0, -1) + passwordLiteral;
+      submitted = true;
+      const [result] = await connection.query({ sql, timeout: config.queryTimeoutMs });
+      return normalizeCreateTableResult(result, 0);
+    } catch (error) {
+      if (isQueryTimeout(error) || isTransportLoss(error)) {
+        connection?.destroy();
+        connection = undefined;
+        throw new MigrationAdministrationExecutionError(submitted);
+      }
+      if (!submitted || safeInstanceOf(error, DdlResultError)) throw new MigrationAdministrationExecutionError(submitted);
+      if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
+      throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
+    } finally {
+      connection?.release();
+    }
+  }
+
+  async function executeGrantMigrationPrivileges(statement: GrantMigrationPrivilegesStatement): Promise<CreateTableExecutionResult> {
+    let statementData: MigrationGrantStatementData | undefined;
+    try {
+      if (typeof statement !== 'object' || statement === null || !migrationGrantStatementRegistry.has(statement))
+        throw new MigrationAdministrationPolicyError();
+      statementData = migrationGrantStatementRegistry.get(statement);
+      if (statementData === undefined) throw new MigrationAdministrationPolicyError();
+      assertGrantMigrationPrivilegesSql(statementData.sql);
+    } catch {
+      throw new MigrationAdministrationInputError();
+    }
+
+    let submitted = false;
+    try {
+      submitted = true;
+      const [result] = await pool.execute({ sql: statementData.sql, timeout: config.queryTimeoutMs });
+      return normalizeCreateTableResult(result, 0);
+    } catch (error) {
+      if (isQueryTimeout(error) || isTransportLoss(error) || safeInstanceOf(error, DdlResultError))
+        throw new MigrationAdministrationExecutionError(submitted);
+      if (safeInstanceOf(error, MigrationAdministrationInputError)) throw error;
+      throw new MigrationAdministrationDriverError(safeMigrationAdministrationDriverCode(error), submitted);
     }
   }
 
@@ -1265,6 +1493,12 @@ export function createConnectionLayer({
     executeRenameTableWithOperationId: (statement: RenameTableStatement) => executeDdlWithOperationId(statement, 'rename_table'),
   });
 
+  const migrationAdministration: MigrationAdministrationConnectionLayer = Object.freeze({
+    executeCreateAppendOnlyTrigger,
+    executeCreateMigrationPrincipal,
+    executeGrantMigrationPrivileges,
+  });
+
   return Object.freeze({
     queryTimeoutMs: config.queryTimeoutMs,
     queryOptions: () => queryOptions,
@@ -1286,6 +1520,7 @@ export function createConnectionLayer({
     },
     dml,
     ddl,
+    migrationAdministration,
     async verifyConnection(): Promise<void> {
       await verifyConnection(pool);
     },

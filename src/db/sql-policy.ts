@@ -41,6 +41,15 @@ export class DdlPolicyError extends Error {
   }
 }
 
+export class MigrationAdministrationPolicyError extends Error {
+  readonly code = 'MYSQL_MIGRATION_ADMIN_INVALID_ARGUMENT';
+
+  constructor() {
+    super('Only one internally generated migration-administration statement is allowed.');
+    this.name = 'MigrationAdministrationPolicyError';
+  }
+}
+
 type AstNode = Readonly<Record<string, unknown>>;
 
 function isAstNode(value: unknown): value is AstNode {
@@ -629,4 +638,61 @@ export function assertBoundedSelectSql(sql: string, maximumRows: number): void {
   } catch {
     throw new SqlPolicyError();
   }
+}
+
+/** Defense in depth for the one prepared CREATE USER form minted by the migration-administration capability. */
+export function assertCreateMigrationPrincipalSql(sql: string): void {
+  if (
+    typeof sql !== 'string' ||
+    !/^CREATE USER '[A-Za-z0-9][A-Za-z0-9._$-]{0,31}'@'[A-Za-z0-9%_][A-Za-z0-9.%_:-]{0,254}' IDENTIFIED BY \?$/u.test(sql)
+  )
+    throw new MigrationAdministrationPolicyError();
+}
+
+/** Defense in depth for one internally minted declarative row-level CREATE TRIGGER statement. */
+export function assertCreateAppendOnlyTriggerSql(sql: string): void {
+  const identifier = '`[A-Za-z_][A-Za-z0-9_$]{0,63}`';
+  const sourceReference = '(?:OLD|NEW)\\.' + identifier;
+  if (
+    typeof sql !== 'string' ||
+    !new RegExp(
+      '^CREATE TRIGGER ' +
+        '(?<sourceSchema>' +
+        identifier +
+        ')\\.' +
+        identifier +
+        ' (?:BEFORE|AFTER) (?:INSERT|UPDATE|DELETE) ON ' +
+        '\\k<sourceSchema>\\.' +
+        identifier +
+        ' FOR EACH ROW INSERT INTO ' +
+        identifier +
+        '\\.' +
+        identifier +
+        ' \\(' +
+        identifier +
+        '(?:, ' +
+        identifier +
+        ')*\\) VALUES \\(' +
+        sourceReference +
+        '(?:, ' +
+        sourceReference +
+        ')*\\)$',
+      'u',
+    ).test(sql)
+  )
+    throw new MigrationAdministrationPolicyError();
+}
+
+/** Defense in depth for one internally minted, schema- or table-scoped GRANT statement. */
+export function assertGrantMigrationPrivilegesSql(sql: string): void {
+  const privilege = '[A-Z][A-Z_]*(?: [A-Z][A-Z_]*)*';
+  const identifier = '`[A-Za-z_][A-Za-z0-9_$]{0,63}`';
+  if (
+    typeof sql !== 'string' ||
+    !new RegExp(
+      `^GRANT ${privilege}(?:, ${privilege})* ON ${identifier}(?:\\.${identifier}|\\.\\*) TO '[A-Za-z0-9][A-Za-z0-9._$-]{0,31}'@'[A-Za-z0-9%_][A-Za-z0-9.%_:-]{0,254}'$`,
+      'u',
+    ).test(sql)
+  )
+    throw new MigrationAdministrationPolicyError();
 }

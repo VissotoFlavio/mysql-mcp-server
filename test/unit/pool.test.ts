@@ -7,12 +7,16 @@ import { toSafeDmlOutcome } from '../../src/db/dml-audit.js';
 import {
   ConnectionError,
   createAuditedDmlStatement,
+  createCreateAppendOnlyTriggerStatement,
   createConnectionLayer,
+  createCreateMigrationPrincipalStatement,
+  createGrantMigrationPrivilegesStatement,
   type ConnectionLayer,
   wasDmlSubmitted,
   verifyConnection,
 } from '../../src/db/pool.js';
 import { DmlPolicyError, SqlPolicyError } from '../../src/db/sql-policy.js';
+import { MigrationAdministrationInputError } from '../../src/migration-administration.js';
 import { DmlInputValidationError } from '../../src/tools/dml-input.js';
 
 import { validEnvironment } from './fixtures.js';
@@ -699,6 +703,162 @@ test('creates opaque executable statements only from builder input', async () =>
 
   assert.deepEqual(receivedValues, ['admin', 1]);
   assert(Object.isFrozen(receivedValues as object));
+});
+
+test('creates migration principals only through an opaque canonical capability', async () => {
+  let executeCalls = 0;
+  let receivedOptions: unknown;
+  let releases = 0;
+  let sqlMode = '';
+  const layer = createConnectionLayer({
+    environment: validEnvironment(),
+    driver: {
+      createPool() {
+        return {
+          async getConnection() {
+            return {
+              async query(options: { sql: string }) {
+                if (options.sql.startsWith('SELECT @@SESSION.sql_mode')) return [[{ sqlMode, characterSet: 'utf8mb4' }], []];
+                executeCalls += 1;
+                receivedOptions = options;
+                return [{ affectedRows: 0, warningStatus: 0 }, []];
+              },
+              release() {
+                releases += 1;
+              },
+            };
+          },
+          async end() {},
+        } as never;
+      },
+    },
+  });
+  const statement = createCreateMigrationPrincipalStatement(
+    {
+      user: 'migration_executor',
+      host: '%',
+      credentialReference: 'migration_executor',
+      confirmation: 'confirm:create_migration_principal:{"kind":"principal","principal":"migration_executor@%"}',
+    },
+    "synthetic\\'password",
+  );
+
+  const result = await layer.migrationAdministration.executeCreateMigrationPrincipal(statement);
+
+  assert.deepEqual(result, { warningStatus: 0 });
+  assert.equal(executeCalls, 1);
+  assert.deepEqual(receivedOptions, {
+    sql: "CREATE USER 'migration_executor'@'%' IDENTIFIED BY 'synthetic\\\\\\'password'",
+    timeout: 30_000,
+  });
+  sqlMode = 'STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES';
+  assert.deepEqual(await layer.migrationAdministration.executeCreateMigrationPrincipal(statement), { warningStatus: 0 });
+  assert.deepEqual(receivedOptions, { sql: "CREATE USER 'migration_executor'@'%' IDENTIFIED BY 'synthetic\\''password'", timeout: 30_000 });
+
+  for (const forged of [{ sql: "CREATE USER 'other'@'%' IDENTIFIED BY ?" }, new Proxy(statement, {})]) {
+    await assert.rejects(
+      () => layer.migrationAdministration.executeCreateMigrationPrincipal(forged as never),
+      (error: unknown) => error instanceof MigrationAdministrationInputError,
+    );
+  }
+  assert.equal(executeCalls, 2);
+  assert.equal(releases, 2);
+  await layer.close();
+});
+
+test('grants migration privileges only through an opaque canonical capability', async () => {
+  let executeCalls = 0;
+  let receivedOptions: unknown;
+  const layer = createConnectionLayer({
+    environment: validEnvironment(),
+    driver: {
+      createPool() {
+        return {
+          async query() {
+            return [[]];
+          },
+          async execute(options: unknown) {
+            executeCalls += 1;
+            receivedOptions = options;
+            return [{ affectedRows: 0, warningStatus: 0 }, []];
+          },
+          async end() {},
+        } as never;
+      },
+    },
+  });
+  const statement = createGrantMigrationPrivilegesStatement({
+    user: 'migration_executor',
+    host: '%',
+    privileges: ['select', 'alter'],
+    target: { scope: 'schema', schema: 'app' },
+    confirmation: 'confirm:grant_migration_privileges:placeholder',
+  });
+
+  const result = await layer.migrationAdministration.executeGrantMigrationPrivileges(statement);
+
+  assert.deepEqual(result, { warningStatus: 0 });
+  assert.equal(executeCalls, 1);
+  assert.deepEqual(receivedOptions, { sql: "GRANT SELECT, ALTER ON `app`.* TO 'migration_executor'@'%'", timeout: 30_000 });
+
+  for (const forged of [{ sql: "GRANT SELECT ON `app`.* TO 'other'@'%'" }, new Proxy(statement, {})]) {
+    await assert.rejects(
+      () => layer.migrationAdministration.executeGrantMigrationPrivileges(forged as never),
+      (error: unknown) => error instanceof MigrationAdministrationInputError,
+    );
+  }
+  assert.equal(executeCalls, 1);
+  await layer.close();
+});
+
+test('creates migration triggers only through an opaque canonical capability', async () => {
+  let executeCalls = 0;
+  let receivedOptions: unknown;
+  const layer = createConnectionLayer({
+    environment: validEnvironment(),
+    driver: {
+      createPool() {
+        return {
+          async query(options: unknown) {
+            executeCalls += 1;
+            receivedOptions = options;
+            return [{ affectedRows: 0, warningStatus: 0 }, []];
+          },
+          async end() {},
+        } as never;
+      },
+    },
+  });
+  const statement = createCreateAppendOnlyTriggerStatement({
+    trigger: 'orders_append_event',
+    timing: 'AFTER',
+    event: 'UPDATE',
+    source: { schema: 'application', table: 'orders' },
+    destination: { schema: 'audit', table: 'order_events' },
+    mappings: [
+      { destinationColumn: 'order_id', sourceRow: 'OLD', sourceColumn: 'id' },
+      { destinationColumn: 'status', sourceRow: 'NEW', sourceColumn: 'status' },
+    ],
+    confirmation: 'confirm:create_append_only_trigger:placeholder',
+  });
+
+  const result = await layer.migrationAdministration.executeCreateAppendOnlyTrigger(statement);
+
+  assert.deepEqual(result, { warningStatus: 0 });
+  assert.equal(executeCalls, 1);
+  assert.deepEqual(receivedOptions, {
+    sql: 'CREATE TRIGGER `application`.`orders_append_event` AFTER UPDATE ON `application`.`orders` FOR EACH ROW INSERT INTO `audit`.`order_events` (`order_id`, `status`) VALUES (OLD.`id`, NEW.`status`)',
+    timeout: 30_000,
+  });
+
+  for (const forged of [{ sql: 'CREATE TRIGGER anything' }, new Proxy(statement, {})]) {
+    await assert.rejects(
+      () => layer.migrationAdministration.executeCreateAppendOnlyTrigger(forged as never),
+      (error: unknown) => error instanceof MigrationAdministrationInputError,
+    );
+  }
+  assert.equal(executeCalls, 1);
+  await layer.close();
 });
 
 test('snapshots audit metadata when minting a DML capability', async () => {
