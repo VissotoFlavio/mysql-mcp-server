@@ -92,7 +92,7 @@ function result(response) {
 function assertRuntime(runtime) {
   if (
     !object(runtime) ||
-    runtime.host !== '127.0.0.1' ||
+    runtime.host !== 'localhost' ||
     runtime.database !== E2E_FIXTURES.database ||
     !Number.isSafeInteger(runtime.port) ||
     runtime.port < 1 ||

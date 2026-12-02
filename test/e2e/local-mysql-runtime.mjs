@@ -110,7 +110,7 @@ async function runLocalE2eSuite() {
 
   const runtime = {
     database: environment.MYSQL_E2E_ANCHOR_DATABASE,
-    host: '127.0.0.1',
+    host: 'localhost',
     port,
     tls: {
       ca,

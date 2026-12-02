@@ -8,8 +8,8 @@ services:
         openssl genrsa -out /tls/ca-key.pem 2048
         openssl req -x509 -new -sha256 -days 1 -key /tls/ca-key.pem -subj '/CN=mysql-mcp-e2e-ca' -out /tls/ca.pem
         openssl genrsa -out /tls/server-key.pem 2048
-        openssl req -new -key /tls/server-key.pem -subj '/CN=127.0.0.1' -out /tls/server-request.pem
-        printf '%s\n' 'subjectAltName = IP:127.0.0.1' 'extendedKeyUsage = serverAuth' > /tls/server-extensions.cnf
+        openssl req -new -key /tls/server-key.pem -subj '/CN=localhost' -out /tls/server-request.pem
+        printf '%s\n' 'subjectAltName = DNS:localhost' 'extendedKeyUsage = serverAuth' > /tls/server-extensions.cnf
         openssl x509 -req -sha256 -days 1 -in /tls/server-request.pem -CA /tls/ca.pem -CAkey /tls/ca-key.pem -CAcreateserial -out /tls/server-cert.pem -extfile /tls/server-extensions.cnf
         openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj '/CN=mysql-mcp-e2e-untrusted-ca' -keyout /tls/untrusted-key.pem -out /tls/untrusted-ca.pem
         rm -f /tls/ca-key.pem /tls/ca.srl /tls/server-request.pem /tls/server-extensions.cnf /tls/untrusted-key.pem
