@@ -27,6 +27,8 @@ test('loads independently disabled migration-administration capabilities and a s
     create_migration_principal: false,
     grant_migration_privileges: false,
     revoke_migration_privileges: false,
+    inspect_binary_log_trust: false,
+    set_binary_log_trust: false,
     create_append_only_trigger: false,
   });
 
@@ -35,6 +37,7 @@ test('loads independently disabled migration-administration capabilities and a s
       MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED: 'false',
       MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED: 'true',
+      MYSQL_MIGRATION_ADMIN_BINARY_LOG_TRUST_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED: 'true',
       MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES: references,
     }),
@@ -42,6 +45,8 @@ test('loads independently disabled migration-administration capabilities and a s
   assert.equal(enabled.enabled.create_migration_principal, true);
   assert.equal(enabled.enabled.grant_migration_privileges, false);
   assert.equal(enabled.enabled.revoke_migration_privileges, true);
+  assert.equal(enabled.enabled.inspect_binary_log_trust, true);
+  assert.equal(enabled.enabled.set_binary_log_trust, true);
   assert.equal(enabled.enabled.create_append_only_trigger, true);
   assert.deepEqual(enabled.credentialReferences.migration_executor, { passwordEnv: 'MYSQL_MIGRATION_EXECUTOR_PASSWORD' });
 });
@@ -51,6 +56,7 @@ test('rejects malformed capability settings and secret-reference definitions wit
   for (const environment of [
     validEnvironment({ MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED: 'yes' }),
     validEnvironment({ MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED: 'yes' }),
+    validEnvironment({ MYSQL_MIGRATION_ADMIN_BINARY_LOG_TRUST_ENABLED: 'yes' }),
     validEnvironment({ MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED: 'true' }),
     validEnvironment({ MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES: JSON.stringify({ migration_executor: { password: secret } }) }),
     validEnvironment({ MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES: JSON.stringify({ migration_executor: { passwordEnv: 'invalid-name' } }) }),

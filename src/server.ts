@@ -23,6 +23,7 @@ import { registerAlterTableDropColumnTool } from './tools/alter-table-drop-colum
 import { registerAlterTableDropForeignKeyTool } from './tools/alter-table-drop-foreign-key.js';
 import { registerAlterTableModifyColumnTool } from './tools/alter-table-modify-column.js';
 import { registerAlterTableRenameColumnTool } from './tools/alter-table-rename-column.js';
+import { registerInspectBinaryLogTrustTool, registerSetBinaryLogTrustTool } from './tools/binary-log-trust.js';
 import { registerCreateAppendOnlyTriggerTool } from './tools/create-append-only-trigger.js';
 import { registerCreateIndexTool } from './tools/create-index.js';
 import { registerCreateMigrationPrincipalTool } from './tools/create-migration-principal.js';
@@ -123,6 +124,18 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
     registerRevokeMigrationPrivilegesTool(server, mysql, {
       configuration: migrationAdministration,
       environment,
+      auditWriter: options.migrationAdministrationAuditWriter,
+    });
+  }
+  if (migrationAdministration.enabled.inspect_binary_log_trust) {
+    registerInspectBinaryLogTrustTool(server, mysql, {
+      configuration: migrationAdministration,
+      auditWriter: options.migrationAdministrationAuditWriter,
+    });
+  }
+  if (migrationAdministration.enabled.set_binary_log_trust) {
+    registerSetBinaryLogTrustTool(server, mysql, {
+      configuration: migrationAdministration,
       auditWriter: options.migrationAdministrationAuditWriter,
     });
   }

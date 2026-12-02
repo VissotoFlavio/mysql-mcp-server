@@ -6,6 +6,8 @@ export const MIGRATION_ADMINISTRATION_OPERATIONS = [
   'create_migration_principal',
   'grant_migration_privileges',
   'revoke_migration_privileges',
+  'inspect_binary_log_trust',
+  'set_binary_log_trust',
   'create_append_only_trigger',
 ] as const;
 
@@ -23,6 +25,9 @@ export type MigrationAdministrationTarget =
       columns?: string;
       privileges: string;
     }>
+  | Readonly<{ kind: 'binary_log_trust' }>
+  | Readonly<{ kind: 'binary_log_trust'; expected: string; enabled: string }>
+  | Readonly<{ kind: 'binary_log_trust'; expected: string; enabled: string; previous: string }>
   | Readonly<{
       kind: 'trigger';
       schema: string;
@@ -86,6 +91,8 @@ const OPERATION_ENVIRONMENT_NAMES: Readonly<Record<MigrationAdministrationOperat
   create_migration_principal: 'MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED',
   grant_migration_privileges: 'MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED',
   revoke_migration_privileges: 'MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED',
+  inspect_binary_log_trust: 'MYSQL_MIGRATION_ADMIN_BINARY_LOG_TRUST_ENABLED',
+  set_binary_log_trust: 'MYSQL_MIGRATION_ADMIN_BINARY_LOG_TRUST_ENABLED',
   create_append_only_trigger: 'MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED',
 });
 const REFERENCE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
@@ -273,9 +280,15 @@ function normalizedTarget(target: MigrationAdministrationTarget): Readonly<Recor
               ? ['kind', 'principal', 'scope', 'schema', 'table', 'privileges']
               : (target.kind === 'grant' || target.kind === 'revoke') && target.scope === 'column'
                 ? ['kind', 'principal', 'scope', 'schema', 'table', 'columns', 'privileges']
-                : target.kind === 'trigger'
-                  ? ['kind', 'schema', 'table', 'trigger', 'timing', 'event', 'destinationSchema', 'destinationTable', 'mappings']
-                  : undefined;
+                : target.kind === 'binary_log_trust' && Object.keys(target).length === 1
+                  ? ['kind']
+                  : target.kind === 'binary_log_trust' && Object.keys(target).length === 3
+                    ? ['kind', 'expected', 'enabled']
+                    : target.kind === 'binary_log_trust' && Object.keys(target).length === 4
+                      ? ['kind', 'expected', 'enabled', 'previous']
+                      : target.kind === 'trigger'
+                        ? ['kind', 'schema', 'table', 'trigger', 'timing', 'event', 'destinationSchema', 'destinationTable', 'mappings']
+                        : undefined;
   if (expected === undefined || Object.keys(target).length !== expected.length || Object.keys(target).some((key) => !expected.includes(key)))
     throw new MigrationAdministrationInputError();
   const normalized = Object.create(null) as Record<string, string>;

@@ -710,3 +710,9 @@ export function assertGrantMigrationPrivilegesSql(sql: string): void {
 export function assertRevokeMigrationPrivilegesSql(sql: string): void {
   assertMigrationPrivilegesSql(sql, 'REVOKE', 'FROM');
 }
+
+/** Defense in depth for the sole mutable binary-log prerequisite statement. */
+export function assertSetBinaryLogTrustSql(sql: string): void {
+  if (sql !== 'SET GLOBAL log_bin_trust_function_creators = 0' && sql !== 'SET GLOBAL log_bin_trust_function_creators = 1')
+    throw new MigrationAdministrationPolicyError();
+}

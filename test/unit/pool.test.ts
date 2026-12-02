@@ -12,6 +12,7 @@ import {
   createConnectionLayer,
   createCreateMigrationPrincipalStatement,
   createGrantMigrationPrivilegesStatement,
+  createSetBinaryLogTrustStatement,
   type ConnectionLayer,
   VerifyConfigConnectionError,
   wasDmlSubmitted,
@@ -841,6 +842,46 @@ test('grants migration privileges only through an opaque canonical capability', 
   for (const forged of [{ sql: "GRANT SELECT ON `app`.* TO 'other'@'%'" }, new Proxy(statement, {})]) {
     await assert.rejects(
       () => layer.migrationAdministration.executeGrantMigrationPrivileges(forged as never),
+      (error: unknown) => error instanceof MigrationAdministrationInputError,
+    );
+  }
+  assert.equal(executeCalls, 1);
+  await layer.close();
+});
+
+test('sets binary-log trust only through an opaque canonical capability', async () => {
+  let executeCalls = 0;
+  let receivedOptions: unknown;
+  const layer = createConnectionLayer({
+    environment: validEnvironment(),
+    driver: {
+      createPool() {
+        return {
+          async query(options: unknown) {
+            executeCalls += 1;
+            receivedOptions = options;
+            return [{ affectedRows: 0, warningStatus: 0 }, []];
+          },
+          async end() {},
+        } as never;
+      },
+    },
+  });
+  const statement = createSetBinaryLogTrustStatement({
+    expectedEnabled: false,
+    enabled: true,
+    confirmation: 'confirm:set_binary_log_trust:placeholder',
+  });
+
+  const result = await layer.migrationAdministration.executeSetBinaryLogTrust(statement);
+
+  assert.deepEqual(result, { warningStatus: 0 });
+  assert.equal(executeCalls, 1);
+  assert.deepEqual(receivedOptions, { sql: 'SET GLOBAL log_bin_trust_function_creators = 1', timeout: 30_000 });
+
+  for (const forged of [{ sql: 'SET GLOBAL max_connections = 1' }, new Proxy(statement, {})]) {
+    await assert.rejects(
+      () => layer.migrationAdministration.executeSetBinaryLogTrust(forged as never),
       (error: unknown) => error instanceof MigrationAdministrationInputError,
     );
   }
