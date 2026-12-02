@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-02
+
+- [#252 — cover TLS migration bootstrap in disposable E2E](https://github.com/VissotoFlavio/mysql-mcp-server/issues/252): requires verified TLS in the disposable MySQL runtime and verifies a `caching_sha2_password` migration principal through real MCP and CLI paths.
+
+- [#251 — guide TLS migration profile bootstrap](https://github.com/VissotoFlavio/mysql-mcp-server/issues/251): adds optional verified TLS setup to the local-profile wizard and documents role separation, secure certificate handling, and redacted connectivity diagnosis.
+
+- [#250 — add redacted verify-config connection diagnostics](https://github.com/VissotoFlavio/mysql-mcp-server/issues/250): classifies explicit connectivity verification failures into stable TLS, authentication, network, or generic codes without emitting driver text or connection details.
+
+- [#249 — enforce verified TLS profile contract](https://github.com/VissotoFlavio/mysql-mcp-server/issues/249): requires TLS hostname identity verification and a complete client certificate/key pair before the MySQL driver is initialized.
+
 ## 0.22.0 - 2026-12-01
 
 - [#237 — gate release candidates on E2E validation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/237): runs disposable MySQL E2E in release pull request CI, supports `rp retest`, and requires a successful E2E check for the candidate's exact source commit.

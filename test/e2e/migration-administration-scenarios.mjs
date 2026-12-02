@@ -151,6 +151,11 @@ export async function runMigrationAdministrationScenarios(harness) {
   );
   migrationOperationIds.push(grant.operationId);
 
+  await runE2ePhase('verified TLS migration principal bootstrap', async () => {
+    await harness.assertMigrationExecutorUsesCachingSha2Password();
+    await harness.assertMigrationExecutorTlsProfile();
+  });
+
   await runE2ePhase('unknown migration grant outcome', async () => {
     // MySQL rejects a global-only privilege at schema scope. The MCP returns the safe fallback for unclassified driver outcomes.
     assertSafeError(

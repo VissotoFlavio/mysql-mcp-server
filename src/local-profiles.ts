@@ -136,6 +136,7 @@ function parseTls(value: unknown): LocalProfileTls | undefined {
   if (tls.enabled !== true && (tls.caFile !== undefined || tls.certFile !== undefined || tls.keyFile !== undefined)) {
     invalidProfileConfiguration();
   }
+  if ((tls.certFile === undefined) !== (tls.keyFile === undefined)) invalidProfileConfiguration();
 
   return Object.freeze(tls);
 }

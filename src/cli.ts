@@ -88,6 +88,37 @@ async function askRequired(question: (prompt: string) => Promise<string>, prompt
   return value;
 }
 
+async function askOptional(question: (prompt: string) => Promise<string>, prompt: string): Promise<string | undefined> {
+  const value = (await question(prompt)).trim();
+  if (value.length === 0) return undefined;
+  if (value.includes('\0') || /[\r\n]/u.test(value)) {
+    throw new ConfigurationError('configuration setup was canceled because a provided value is invalid.');
+  }
+  return value;
+}
+
+function isAffirmative(answer: string): boolean {
+  const value = answer.trim().toLowerCase();
+  if (value === '' || value === 'n' || value === 'no') return false;
+  if (value === 'y' || value === 'yes') return true;
+  throw new ConfigurationError('configuration setup was canceled because the TLS choice is invalid.');
+}
+
+/** Adds only verified TLS file references; it never reads files or opens a database connection. */
+export async function configureVerifiedTlsProfile(question: (prompt: string) => Promise<string>, profile: Record<string, unknown>): Promise<void> {
+  if (!isAffirmative(await question('Enable verified TLS for this profile? [y/N]: '))) return;
+
+  const caFile = await askOptional(question, 'TLS CA file [leave blank to use system trust]: ');
+  const certFile = await askOptional(question, 'TLS client certificate file [leave blank when not required]: ');
+  const tls: Record<string, unknown> = { enabled: true };
+  if (caFile !== undefined) tls.caFile = caFile;
+  if (certFile !== undefined) {
+    tls.certFile = certFile;
+    tls.keyFile = await askRequired(question, 'TLS client private key file: ');
+  }
+  profile.tls = tls;
+}
+
 async function askPort(question: (prompt: string) => Promise<string>): Promise<number> {
   const answer = (await question('MySQL port [3306]: ')).trim();
   if (answer.length === 0) return 3306;
@@ -182,6 +213,8 @@ export async function initializeLocalProfiles(environment: Environment, io: CliI
     } else {
       throw new ConfigurationError('configuration setup was canceled because the password source is invalid.');
     }
+
+    await configureVerifiedTlsProfile((prompt) => readline.question(prompt), profile);
 
     const confirmation = (await readline.question('Write this local configuration now? [y/N]: ')).trim().toLowerCase();
     if (confirmation !== 'y' && confirmation !== 'yes') {

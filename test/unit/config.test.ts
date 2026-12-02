@@ -97,12 +97,34 @@ test('retains bounded numeric and TLS validation', () => {
   assert.throws(() => loadConnectionConfig(validEnvironment({ MYSQL_POOL_LIMIT: '3' })), /MYSQL_POOL_LIMIT must be between/);
   assert.throws(() => loadConnectionConfig(validEnvironment({ MYSQL_TLS: 'sometimes' })), /MYSQL_TLS must be true or false/);
   assert.throws(() => loadConnectionConfig(validEnvironment({ MYSQL_TLS_CA_FILE: randomUUID() })), /MYSQL_TLS must be true/);
+  assert.throws(
+    () => loadConnectionConfig(validEnvironment({ MYSQL_TLS: 'true', MYSQL_TLS_CERT_FILE: 'synthetic-client-cert.pem' })),
+    /MYSQL_TLS_CERT_FILE and MYSQL_TLS_KEY_FILE must be provided together/u,
+  );
+  assert.throws(
+    () => loadConnectionConfig(validEnvironment({ MYSQL_TLS: 'true', MYSQL_TLS_KEY_FILE: 'synthetic-client-key.pem' })),
+    /MYSQL_TLS_CERT_FILE and MYSQL_TLS_KEY_FILE must be provided together/u,
+  );
 });
 
-test('loads optional TLS material only from externally supplied paths', () => {
-  const config = loadConnectionConfig(validEnvironment({ MYSQL_TLS: 'true', MYSQL_TLS_CA_FILE: 'synthetic-ca.pem' }), {
-    readFile: (path) => `certificate:${path}`,
-  });
+test('loads verified TLS material only from externally supplied paths', () => {
+  const config = loadConnectionConfig(
+    validEnvironment({
+      MYSQL_TLS: 'true',
+      MYSQL_TLS_CA_FILE: 'synthetic-ca.pem',
+      MYSQL_TLS_CERT_FILE: 'synthetic-client-cert.pem',
+      MYSQL_TLS_KEY_FILE: 'synthetic-client-key.pem',
+    }),
+    {
+      readFile: (path) => `certificate:${path}`,
+    },
+  );
 
-  assert.deepEqual(config.tls, { rejectUnauthorized: true, ca: 'certificate:synthetic-ca.pem' });
+  assert.deepEqual(config.tls, {
+    rejectUnauthorized: true,
+    verifyIdentity: true,
+    ca: 'certificate:synthetic-ca.pem',
+    cert: 'certificate:synthetic-client-cert.pem',
+    key: 'certificate:synthetic-client-key.pem',
+  });
 });

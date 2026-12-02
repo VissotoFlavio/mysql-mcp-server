@@ -1,4 +1,29 @@
 services:
+  tls-bootstrap:
+    image: mysql:8.4.8
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        umask 077
+        # The MySQL service runs as a different container user and needs traversal only.
+        chmod 711 /tls
+        openssl genrsa -out /tls/ca-key.pem 2048
+        openssl req -x509 -new -sha256 -days 1 -key /tls/ca-key.pem -subj '/CN=mysql-mcp-e2e-ca' -out /tls/ca.pem
+        openssl genrsa -out /tls/server-key.pem 2048
+        openssl req -new -key /tls/server-key.pem -subj '/CN=localhost' -out /tls/server-request.pem
+        printf '%s\n' 'subjectAltName = DNS:localhost' 'extendedKeyUsage = serverAuth' > /tls/server-extensions.cnf
+        openssl x509 -req -sha256 -days 1 -in /tls/server-request.pem -CA /tls/ca.pem -CAkey /tls/ca-key.pem -CAcreateserial -out /tls/server-cert.pem -extfile /tls/server-extensions.cnf
+        openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj '/CN=mysql-mcp-e2e-untrusted-ca' -keyout /tls/untrusted-key.pem -out /tls/untrusted-ca.pem
+        rm -f /tls/ca-key.pem /tls/ca.srl /tls/server-request.pem /tls/server-extensions.cnf /tls/untrusted-key.pem
+        chown mysql:mysql /tls/ca.pem /tls/server-cert.pem /tls/server-key.pem
+        # CAs are public test trust anchors; private keys remain inaccessible to the runner.
+        chmod 644 /tls/ca.pem /tls/untrusted-ca.pem
+        chmod 600 /tls/server-key.pem
+    volumes:
+      - type: bind
+        source: ${MYSQL_E2E_TLS_DIRECTORY:?MYSQL_E2E_TLS_DIRECTORY is required}
+        target: /tls
+
   mysql:
     image: mysql:8.4.8
     environment:
@@ -6,10 +31,23 @@ services:
       MYSQL_PASSWORD: ${MYSQL_E2E_RUNNER_PASSWORD:?MYSQL_E2E_RUNNER_PASSWORD is required}
       MYSQL_ROOT_PASSWORD: ${MYSQL_E2E_ROOT_PASSWORD:?MYSQL_E2E_ROOT_PASSWORD is required}
       MYSQL_USER: ${MYSQL_E2E_RUNNER_USER:?MYSQL_E2E_RUNNER_USER is required}
+    command:
+      - --require_secure_transport=ON
+      - --ssl-ca=/tls/ca.pem
+      - --ssl-cert=/tls/server-cert.pem
+      - --ssl-key=/tls/server-key.pem
+    depends_on:
+      tls-bootstrap:
+        condition: service_completed_successfully
     ports:
       - '127.0.0.1::3306'
+    volumes:
+      - type: bind
+        source: ${MYSQL_E2E_TLS_DIRECTORY:?MYSQL_E2E_TLS_DIRECTORY is required}
+        target: /tls
+        read_only: true
     healthcheck:
-      test: ['CMD-SHELL', 'mysqladmin ping --protocol=tcp -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent']
+      test: ['CMD-SHELL', 'mysqladmin ping --protocol=tcp --ssl-mode=REQUIRED -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent']
       interval: 2s
       timeout: 3s
       retries: 60

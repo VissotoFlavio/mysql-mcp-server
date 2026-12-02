@@ -12,6 +12,7 @@ import {
   createCreateMigrationPrincipalStatement,
   createGrantMigrationPrivilegesStatement,
   type ConnectionLayer,
+  VerifyConfigConnectionError,
   wasDmlSubmitted,
   verifyConnection,
 } from '../../src/db/pool.js';
@@ -65,6 +66,40 @@ test('creates a bounded pool with secure driver options', async () => {
   assert.equal(suppliedOptions?.supportBigNumbers, true);
   assert.equal(suppliedOptions?.bigNumberStrings, true);
   assert.equal(suppliedOptions?.ssl, undefined);
+
+  await layer.close();
+});
+
+test('passes immutable verified TLS options to the driver', async () => {
+  let suppliedOptions: Record<string, unknown> | undefined;
+  const layer = createConnectionLayer({
+    environment: validEnvironment({
+      MYSQL_TLS: 'true',
+      MYSQL_TLS_CA_FILE: 'synthetic-ca.pem',
+      MYSQL_TLS_CERT_FILE: 'synthetic-client-cert.pem',
+      MYSQL_TLS_KEY_FILE: 'synthetic-client-key.pem',
+    }),
+    readFile: (path) => `certificate:${path}`,
+    driver: {
+      createPool(options: Record<string, unknown>) {
+        suppliedOptions = options;
+        return {
+          async query() {
+            return [[]];
+          },
+          async end() {},
+        } as never;
+      },
+    } as never,
+  });
+
+  assert.deepEqual(suppliedOptions?.ssl, {
+    rejectUnauthorized: true,
+    verifyIdentity: true,
+    ca: 'certificate:synthetic-ca.pem',
+    cert: 'certificate:synthetic-client-cert.pem',
+    key: 'certificate:synthetic-client-key.pem',
+  });
 
   await layer.close();
 });
@@ -949,9 +984,64 @@ test('redacts driver errors while keeping the connection failure actionable', as
   await assert.rejects(
     () => verifyConnection(pool as never),
     (error: unknown) => {
-      assert(error instanceof ConnectionError);
+      assert(error instanceof VerifyConfigConnectionError);
+      assert.equal(error.code, 'MYSQL_CONNECTION_FAILED');
       assert.match(error.message, /Unable to connect to MySQL/);
       assert.doesNotMatch(error.message, /untrusted driver error/);
+      return true;
+    },
+  );
+});
+
+test('classifies allowlisted verification failures without exposing driver text', async () => {
+  const secret = 'synthetic://user:password@host/private-driver-detail';
+  for (const [driverError, expectedCode] of [
+    [{ code: 'HANDSHAKE_SSL_ERROR' }, 'MYSQL_CONNECTION_TLS_FAILED'],
+    [{ code: 'unclassified', errno: 1045 }, 'MYSQL_CONNECTION_AUTHENTICATION_FAILED'],
+    [{ code: 'ETIMEDOUT' }, 'MYSQL_CONNECTION_NETWORK_FAILED'],
+  ] as const) {
+    const pool = {
+      async getConnection() {
+        throw Object.assign(new Error(secret), driverError);
+      },
+    };
+
+    await assert.rejects(
+      () => verifyConnection(pool as never),
+      (error: unknown) => {
+        assert(error instanceof VerifyConfigConnectionError);
+        assert.equal(error.code, expectedCode);
+        assert.match(error.message, new RegExp(expectedCode));
+        assert.doesNotMatch(error.message, new RegExp(secret));
+        return true;
+      },
+    );
+  }
+});
+
+test('falls back safely when a hostile verification error cannot be classified', async () => {
+  const secret = 'hostile driver trap secret';
+  const pool = {
+    async getConnection() {
+      return Promise.reject(
+        new Proxy(
+          {},
+          {
+            getOwnPropertyDescriptor() {
+              throw new Error(secret);
+            },
+          },
+        ),
+      );
+    },
+  };
+
+  await assert.rejects(
+    () => verifyConnection(pool as never),
+    (error: unknown) => {
+      assert(error instanceof VerifyConfigConnectionError);
+      assert.equal(error.code, 'MYSQL_CONNECTION_FAILED');
+      assert.doesNotMatch(error.message, new RegExp(secret));
       return true;
     },
   );

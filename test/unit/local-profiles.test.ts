@@ -67,6 +67,28 @@ test('loads a selected profile with a password environment source through the ex
   assert.equal(config.database, 'example_catalog');
   assert.equal(config.password, 'synthetic-password');
   assert.equal(config.tls?.rejectUnauthorized, true);
+  assert.equal(config.tls?.verifyIdentity, true);
+});
+
+test('rejects a profile that supplies only one side of the client TLS credential pair', () => {
+  const document = JSON.stringify({
+    version: 1,
+    defaultProfile: 'migration_admin',
+    profiles: {
+      migration_admin: {
+        host: 'mysql.example.test',
+        database: 'catalog',
+        user: 'migration_admin',
+        passwordEnv: 'MYSQL_MCP_MIGRATION_ADMIN_PASSWORD',
+        tls: { enabled: true, certFile: '/synthetic/client-cert.pem' },
+      },
+    },
+  });
+
+  assert.throws(
+    () => resolveProfileEnvironment(profileOptions({ MYSQL_MCP_MIGRATION_ADMIN_PASSWORD: 'synthetic-password' }, document)),
+    /local profile configuration is invalid/u,
+  );
 });
 
 test('accepts a named profile and refuses names that are not present', () => {
