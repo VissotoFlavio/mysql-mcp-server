@@ -4,6 +4,8 @@
 
 - [#250 — add redacted verify-config connection diagnostics](https://github.com/VissotoFlavio/mysql-mcp-server/issues/250): classifies explicit connectivity verification failures into stable TLS, authentication, network, or generic codes without emitting driver text or connection details.
 
+- [#249 — enforce verified TLS profile contract](https://github.com/VissotoFlavio/mysql-mcp-server/issues/249): requires TLS hostname identity verification and a complete client certificate/key pair before the MySQL driver is initialized.
+
 ## 0.22.0 - 2026-12-01
 
 - [#237 — gate release candidates on E2E validation](https://github.com/VissotoFlavio/mysql-mcp-server/issues/237): runs disposable MySQL E2E in release pull request CI, supports `rp retest`, and requires a successful E2E check for the candidate's exact source commit.
