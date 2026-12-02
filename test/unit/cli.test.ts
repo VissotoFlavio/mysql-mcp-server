@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseCliCommand, runCli } from '../../src/cli.js';
+import { configureVerifiedTlsProfile, parseCliCommand, runCli } from '../../src/cli.js';
 import { ConfigurationError } from '../../src/config.js';
 
 test('parses the bounded profile command surface', () => {
@@ -31,4 +31,46 @@ test('dispatches profile verification without starting the MCP stdio server', as
 
   assert.equal(verifiedProfile, 'readonly');
   assert.equal(started, false);
+});
+
+test('configures optional verified TLS without reading files or opening a database connection', async () => {
+  const answers = ['yes', '/synthetic/ca.pem', '/synthetic/client-cert.pem', '/synthetic/client-key.pem'];
+  const profile: Record<string, unknown> = {};
+
+  await configureVerifiedTlsProfile(async () => {
+    const answer = answers.shift();
+    if (answer === undefined) throw new Error('unexpected TLS wizard prompt');
+    return answer;
+  }, profile);
+
+  assert.deepEqual(profile, {
+    tls: {
+      enabled: true,
+      caFile: '/synthetic/ca.pem',
+      certFile: '/synthetic/client-cert.pem',
+      keyFile: '/synthetic/client-key.pem',
+    },
+  });
+  assert.equal(answers.length, 0);
+});
+
+test('allows declining the optional TLS wizard path and rejects invalid choices', async () => {
+  const profile: Record<string, unknown> = {};
+  await configureVerifiedTlsProfile(async () => 'no', profile);
+  assert.deepEqual(profile, {});
+  await assert.rejects(() => configureVerifiedTlsProfile(async () => 'maybe', {}), ConfigurationError);
+});
+
+test('allows verified TLS with system trust and without a client certificate', async () => {
+  const answers = ['yes', '', ''];
+  const profile: Record<string, unknown> = {};
+
+  await configureVerifiedTlsProfile(async () => {
+    const answer = answers.shift();
+    if (answer === undefined) throw new Error('unexpected TLS wizard prompt');
+    return answer;
+  }, profile);
+
+  assert.deepEqual(profile, { tls: { enabled: true } });
+  assert.equal(answers.length, 0);
 });
