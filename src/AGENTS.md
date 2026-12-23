@@ -1,8 +1,9 @@
 # MySQL MCP source guidance
 
-- Preserve the read-only default and the narrow, structured MCP tool surface.
-- Do not add arbitrary SQL, multi-statement execution, dynamic connection
-  inputs, unbounded export or weaker validation.
+- Keep discovery, previews and read-only queries separate from approved
+  execution. Route all mutations through the shared approval helper.
+- Confine arbitrary SQL to `execute_sql`. Disable multi-statement execution,
+  dynamic connection inputs and unbounded export.
 - Keep result limits, sanitized errors, prepared values, identifier validation
   and audit behavior intact.
 - Read the applicable tool contract before changing query, DML or DDL behavior.

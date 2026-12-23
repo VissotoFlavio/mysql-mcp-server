@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateCreateViewMetadata } from '../db/metadata.js';
 import { createCreateViewStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { createViewInputJsonSchema, normalizeCreateViewInput, type CreateViewInput } from './create-view-input.js';
 
@@ -147,14 +148,16 @@ export function registerCreateViewTool(server: McpServer, mysql: ConnectionLayer
     {
       title: 'Create a constrained MySQL view',
       description:
-        'Creates one SQL SECURITY INVOKER view from a validated projection of one same-schema base table. The operation is non-idempotent, audited, and requires DDL opt-in.',
+        'Creates one SQL SECURITY INVOKER view from a validated projection of one same-schema base table. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeCreateViewInput(input);
+        const approval = requestWriteApproval(server, ctx, 'create_view', input);
+        if (approval) return approval;
         await validateCreateViewMetadata(mysql, normalized.schema, normalized.view, normalized.definition.table, normalized.definition.columns);
         const [result, operationId] = await mysql.ddl.executeCreateViewWithOperationId(createCreateViewStatement(normalized));
         const response: CreateViewResult = Object.freeze({

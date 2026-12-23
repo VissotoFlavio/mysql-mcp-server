@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateTruncateTableMetadata, verifyTruncateTableMetadata } from '../db/metadata.js';
 import { createTruncateTableStatement, DdlResultError, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { normalizeTruncateTableInput, truncateTableInputJsonSchema, type TruncateTableInput } from './truncate-table-input.js';
 
@@ -168,9 +169,11 @@ export function registerTruncateTableTool(server: McpServer, mysql: ConnectionLa
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeTruncateTableInput(input);
+        const approval = requestWriteApproval(server, ctx, 'truncate_table', input);
+        if (approval) return approval;
         return await withTruncateTableExecutionLock(`${normalized.schema}\u0000${normalized.table}`, async () => {
           let expectedShapeFingerprint: string | undefined;
           const [result, operationId] = await mysql.ddl.executeTruncateTableWithOperationId(

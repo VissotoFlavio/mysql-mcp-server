@@ -147,4 +147,5 @@ jobs:
             gh release upload "$TAG" "$PACKAGE_FILE"
           fi
 
-          gh release view "$TAG" --json assets --jq '.assets[] | select(.name == $package_name)' >/dev/null
+          assets="$(gh release view "$TAG" --json assets)"
+          jq --exit-status --arg package_name "$package_name" '.assets[] | select(.name == $package_name)' <<<"$assets" >/dev/null

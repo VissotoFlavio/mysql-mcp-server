@@ -11,6 +11,13 @@ import { fileURLToPath } from 'node:url';
 const repositoryRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const npmExecutable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const requiredTools = [
+  'execute_sql',
+  'create_migration_principal',
+  'grant_migration_privileges',
+  'revoke_migration_privileges',
+  'inspect_binary_log_trust',
+  'set_binary_log_trust',
+  'create_append_only_trigger',
   'alter_table_add_column',
   'alter_table_add_foreign_key',
   'alter_table_drop_column',

@@ -2,6 +2,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { createDropSchemaStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { dropSchemaInputJsonSchema, normalizeDropSchemaInput, type DropSchemaInput } from './drop-schema-input.js';
 
@@ -136,14 +137,16 @@ export function registerDropSchemaTool(server: McpServer, mysql: ConnectionLayer
     {
       title: 'Drop one bounded MySQL schema',
       description:
-        'Drops one named schema directly from the supplied structured input after metadata validation. The operation is irreversible, destructive, audited, and is never retried automatically.',
+        'Drops one named schema after user approval and metadata validation. The operation is irreversible, destructive, audited, and is never retried automatically.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeDropSchemaInput(input);
+        const approval = requestWriteApproval(server, ctx, 'drop_schema', input);
+        if (approval) return approval;
         return await withDropSchemaExecutionLock(normalized.schema, async () => {
           const [result, operationId] = await mysql.ddl.executeDropSchemaWithOperationId(createDropSchemaStatement(normalized));
           const response: DropSchemaResult = Object.freeze({

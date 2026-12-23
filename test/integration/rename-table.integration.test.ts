@@ -7,6 +7,7 @@ import mysql from 'mysql2/promise';
 
 import { loadConnectionConfig } from '../../src/config.js';
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
@@ -68,6 +69,7 @@ test('runs the rename_table contract against one isolated temporary table', { sk
   let createAttempted = false;
   let applicationClosed = false;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as JsonRpcResponse);
       pending.delete(message.id);
@@ -85,7 +87,7 @@ test('runs the rename_table contract against one isolated temporary table', { sk
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'rename-table-integration', version: '1.0.0' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

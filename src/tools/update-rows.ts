@@ -5,6 +5,7 @@ import { toSafeDmlOutcome } from '../db/dml-audit.js';
 import { MAX_DML_FILTER_IN_VALUES, MAX_DML_FILTERS, MAX_DML_LIMIT, normalizeDmlFilters, type DmlFilter } from '../db/dml-builder.js';
 import { DmlMetadataError, validateDmlMetadata } from '../db/metadata.js';
 import { createAuditedDmlStatement, type ConnectionLayerBundle, type DmlStatement, wasDmlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   assertDmlPayloadSize,
@@ -275,14 +276,16 @@ export function registerUpdateRowsTool(server: McpServer, mysql: ConnectionLayer
     {
       title: 'Update selected rows in a MySQL table',
       description:
-        'Updates bounded selected rows in one validated MySQL base table using one prepared statement. The operation is audited and executes directly with the supplied structured input.',
+        'Updates bounded selected rows in one validated MySQL base table using one prepared statement. The operation is audited and requires approval for the supplied structured input.',
       inputSchema: updateRowsInputSchema,
       outputSchema: updateRowsOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeUpdateRowsInput(input);
+        const approval = requestWriteApproval(server, ctx, 'update_rows', input);
+        if (approval) return approval;
         const metadata = await validateDmlMetadata(mysql, normalized.target.schema, normalized.target.table, Object.keys(normalized.values), {
           operation: 'update',
         });

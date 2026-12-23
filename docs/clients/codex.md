@@ -8,4 +8,4 @@ No capability flags are required. Remove legacy entries such as `MYSQL_DML_ENABL
 
 The server advertises its structured read, DML, and DDL tools at startup. Availability does not grant database access: MySQL still accepts or rejects each operation according to the configured account's permissions.
 
-For destructive work, provide the exact structured target and reason, then verify the outcome with discovery or `describe_table`. The server accepts no arbitrary SQL, does not change credentials or grants, and does not retry an uncertain mutation automatically.
+For destructive work, provide the exact structured target and reason, then verify the outcome with discovery or `describe_table`. Use `execute_sql` for one arbitrary statement. Verify that your client presents the MCP approval form before using writes. Never auto-approve it.

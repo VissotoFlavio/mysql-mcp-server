@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateDropTableMetadata, verifyDropTableMetadata } from '../db/metadata.js';
 import { createDropTableStatement, DdlResultError, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { dropTableInputJsonSchema, normalizeDropTableInput, type DropTableInput } from './drop-table-input.js';
 
@@ -156,9 +157,11 @@ export function registerDropTableTool(server: McpServer, mysql: ConnectionLayerB
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeDropTableInput(input);
+        const approval = requestWriteApproval(server, ctx, 'drop_table', input);
+        if (approval) return approval;
         return await withDropTableExecutionLock(`${normalized.schema}\u0000${normalized.table}`, async () => {
           const [result, operationId] = await mysql.ddl.executeDropTableWithOperationId(
             createDropTableStatement(normalized),

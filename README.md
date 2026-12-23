@@ -1,18 +1,16 @@
 # MySQL MCP Server
 
-An MCP server for bounded, structured MySQL discovery, DML, DDL, and narrowly scoped migration administration. It creates canonical statements from validated tool input; it does not expose arbitrary SQL, dynamic connections, or raw credential handling.
+MySQL MCP server with read-only discovery, structured tools and interactive execution of one arbitrary SQL statement at a time.
 
 ![MySQL MCP Server](assets/illustration.png)
 
 ## Runtime behavior
 
-All current structured DML and DDL tools are advertised at startup. There are no local DML/DDL opt-ins, destructive-operation flags, metadata-completeness attestations, confirmation tokens, or schema allowlists for those existing tools.
+Use `execute_sql` with `{ sql }` to run one statement, including an unfiltered UPDATE or DELETE. The configured MySQL account determines access. **Any operation the account can perform may be requested**, including irreversible changes and privilege management.
 
-MySQL is the authorization boundary. The configured account must have the appropriate privileges; the existing MCP surface never grants, elevates, or changes those permissions. It continues to validate identifiers, bound input and output, validate relevant metadata, audit mutations, and avoid automatic retry after an uncertain write.
+Each call to `execute_sql` and each structured mutation requires one interactive approval through a trusted MCP client with form elicitation. Review the full request before accepting. Never put credentials in SQL. Dedicated discovery, read-only queries, previews and inspection require no approval. See [configuration](docs/configuration.md#interactive-approval) for compatibility and migration details.
 
-The package includes six disabled-by-default migration-administration tools: `create_migration_principal` creates one absent account from a local credential reference, `grant_migration_privileges` grants structurally valid MySQL privilege names on one existing schema, table, or column set, `revoke_migration_privileges` removes one explicit privilege set at that same exact scope, `inspect_binary_log_trust` reports the safe binary-log prerequisite booleans, `set_binary_log_trust` transitions only `log_bin_trust_function_creators` after preflight and confirmation, and `create_append_only_trigger` creates one fully declarative row-level trigger with a canonical `INSERT` body. Their dedicated opt-ins, confirmations and redacted-audit contracts are documented in [configuration](docs/configuration.md).
-
-For example:
+Structured tools accept these inputs:
 
 - `update_rows`: `{ schema, table, values, filters, limit, reason }`
 - `delete_rows`: `{ schema, table, filters, limit, reason }`
@@ -20,12 +18,12 @@ For example:
 - `drop_view`: `{ schema, view, reason }`
 - `alter_table_drop_column`: `{ schema, table, column, reason }`
 - `drop_schema`: `{ schema, reason }`
-- `create_migration_principal`: `{ user, host, credentialReference, confirmation }` when its dedicated opt-in is enabled
-- `grant_migration_privileges`: `{ user, host, privileges, target, confirmation }` when its dedicated opt-in is enabled
-- `revoke_migration_privileges`: `{ user, host, privileges, target, confirmation }` when its dedicated opt-in is enabled
-- `inspect_binary_log_trust`: `{}` when the binary-log prerequisite capability is enabled
-- `set_binary_log_trust`: `{ expectedEnabled, enabled, confirmation }` when the binary-log prerequisite capability is enabled
-- `create_append_only_trigger`: `{ trigger, timing, event, source, destination, mappings, confirmation }` when its dedicated opt-in is enabled
+- `create_migration_principal`: `{ user, host, credentialReference }`
+- `grant_migration_privileges`: `{ user, host, privileges, target }`
+- `revoke_migration_privileges`: `{ user, host, privileges, target }`
+- `inspect_binary_log_trust`: `{}`
+- `set_binary_log_trust`: `{ expectedEnabled, enabled }`
+- `create_append_only_trigger`: `{ trigger, timing, event, source, destination, mappings }`
 
 Preview tools remain read-only helpers, but do not issue execution tokens and are not required before update or delete.
 
@@ -42,7 +40,7 @@ See [configuration](docs/configuration.md), [Codex setup](docs/clients/codex.md)
 ## Operating a mutation
 
 1. Discover and inspect the exact target with the read-only tools.
-2. Submit the corresponding structured request with a concise reason.
+2. Submit the SQL or structured request and approve the exact operation in your client.
 3. Verify the resulting state with read-only discovery.
 4. For `MYSQL_*_OUTCOME_UNKNOWN`, verify state before any new request. Do not retry automatically.
 

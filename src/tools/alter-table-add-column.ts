@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateAlterTableAddColumnMetadata } from '../db/metadata.js';
 import { createAlterTableAddColumnStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   alterTableAddColumnInputJsonSchema,
@@ -76,14 +77,17 @@ export function registerAlterTableAddColumnTool(server: McpServer, mysql: Connec
     'alter_table_add_column',
     {
       title: 'Add one bounded nullable MySQL column',
-      description: 'Adds one validated nullable column to an existing base table. The operation is non-idempotent, audited, and requires DDL opt-in.',
+      description:
+        'Adds one validated nullable column to an existing base table. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeAlterTableAddColumnInput(input);
+        const approval = requestWriteApproval(server, ctx, 'alter_table_add_column', input);
+        if (approval) return approval;
         await validateAlterTableAddColumnMetadata(mysql, normalized.schema, normalized.table, normalized.column.name);
         const [result, operationId] = await mysql.ddl.executeAlterTableAddColumnWithOperationId(createAlterTableAddColumnStatement(normalized));
         const response: AlterTableAddColumnResult = {

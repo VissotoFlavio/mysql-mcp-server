@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.25.0 - 2026-12-23
+
+- [#277](https://github.com/VissotoFlavio/mysql-mcp-server/issues/277) adds `execute_sql` for one arbitrary statement, including unfiltered writes. All writes now need an interactive MCP approval. Migration switches are ignored and confirmation strings are optional. Clients without form elicitation can continue to use dedicated read-only tools.
+
 ## 0.24.0 - 2026-12-02
 
 - [#272 — fix: normalize MySQL binary-log boolean metadata](https://github.com/VissotoFlavio/mysql-mcp-server/issues/272): accepts only the native, numeric, and textual MySQL boolean representations for the two safe binary-log prerequisite variables while retaining fail-closed handling for all other values.

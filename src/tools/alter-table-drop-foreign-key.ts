@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateAlterTableDropForeignKeyMetadata } from '../db/metadata.js';
 import { createAlterTableDropForeignKeyStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   alterTableDropForeignKeyInputJsonSchema,
@@ -64,14 +65,16 @@ export function registerAlterTableDropForeignKeyTool(server: McpServer, mysql: C
     {
       title: 'Drop one controlled MySQL foreign key',
       description:
-        'Drops one explicitly named foreign key after metadata preflight. Supporting indexes are preserved. The operation is destructive, audited, requires DDL opt-in, and is never retried automatically.',
+        'Drops one explicitly named foreign key after metadata preflight. Supporting indexes are preserved. The operation is destructive, audited, requires user approval, and is never retried automatically.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeAlterTableDropForeignKeyInput(input);
+        const approval = requestWriteApproval(server, ctx, 'alter_table_drop_foreign_key', input);
+        if (approval) return approval;
         await validateAlterTableDropForeignKeyMetadata(mysql, normalized);
         const [result, operationId] = await mysql.ddl.executeAlterTableDropForeignKeyWithOperationId(
           createAlterTableDropForeignKeyStatement(normalized),

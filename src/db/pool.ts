@@ -31,6 +31,7 @@ import { normalizeRenameTableInput, type RenameTableInput } from '../tools/renam
 import { normalizeRevokeMigrationPrivilegesInput, type RevokeMigrationPrivilegesInput } from '../tools/revoke-migration-privileges-input.js';
 import { normalizeTruncateTableInput, type TruncateTableInput } from '../tools/truncate-table-input.js';
 
+import { executeApprovedSql } from './approved-sql.js';
 import { buildSetBinaryLogTrustStatement } from './binary-log-trust-builder.js';
 import type { DdlAuditAttempt, DdlAuditWriter } from './ddl-audit.js';
 import {
@@ -684,6 +685,7 @@ export interface ConnectionLayer {
 }
 
 export interface ConnectionLayerBundle extends ConnectionLayer {
+  executeApprovedSql(sql: string): ReturnType<typeof executeApprovedSql>;
   readonly dml: DmlConnectionLayer;
   readonly ddl: DdlConnectionLayer;
   readonly migrationAdministration: MigrationAdministrationConnectionLayer;
@@ -1230,6 +1232,7 @@ function toPoolOptions(config: ConnectionConfig): PoolOptions {
     queueLimit: config.queueLimit,
     connectTimeout: config.connectTimeoutMs,
     multipleStatements: false,
+    flags: ['-LOCAL_FILES'],
     supportBigNumbers: true,
     bigNumberStrings: true,
     enableKeepAlive: true,
@@ -1742,6 +1745,7 @@ export function createConnectionLayer({
         throw new ReadOnlyQueryError('MYSQL_QUERY_EXECUTION_FAILED');
       }
     },
+    executeApprovedSql: (sql: string) => executeApprovedSql(pool, sql, config.queryTimeoutMs),
     dml,
     ddl,
     migrationAdministration,

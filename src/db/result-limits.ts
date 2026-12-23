@@ -1,0 +1,2 @@
+export const MAX_QUERY_RESULTS = 100;
+export const MAX_QUERY_RESPONSE_BYTES = 524_288;

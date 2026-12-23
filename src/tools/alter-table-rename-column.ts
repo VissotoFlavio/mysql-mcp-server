@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateAlterTableRenameColumnMetadata } from '../db/metadata.js';
 import { createAlterTableRenameColumnStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   alterTableRenameColumnInputJsonSchema,
@@ -60,14 +61,17 @@ export function registerAlterTableRenameColumnTool(server: McpServer, mysql: Con
     'alter_table_rename_column',
     {
       title: 'Rename one bounded MySQL column',
-      description: 'Renames one existing column without changing its definition. The operation is non-idempotent, audited, and requires DDL opt-in.',
+      description:
+        'Renames one existing column without changing its definition. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeAlterTableRenameColumnInput(input);
+        const approval = requestWriteApproval(server, ctx, 'alter_table_rename_column', input);
+        if (approval) return approval;
         await validateAlterTableRenameColumnMetadata(mysql, normalized.schema, normalized.table, normalized.column, normalized.newColumn);
         const [result, operationId] = await mysql.ddl.executeAlterTableRenameColumnWithOperationId(createAlterTableRenameColumnStatement(normalized));
         const response: Result = {

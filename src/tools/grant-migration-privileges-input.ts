@@ -22,7 +22,7 @@ export interface GrantMigrationPrivilegesInput {
   readonly host: string;
   readonly privileges: readonly string[];
   readonly target: MigrationGrantTarget;
-  readonly confirmation: string;
+  readonly confirmation?: string;
 }
 
 export class GrantMigrationPrivilegesInputValidationError extends Error {
@@ -91,12 +91,7 @@ function normalizeTarget(value: unknown): MigrationGrantTarget {
 
 /** Normalizes one schema-, table-, or column-scoped privilege request without applying a privilege allowlist. */
 export function normalizeGrantMigrationPrivilegesInput(value: unknown): GrantMigrationPrivilegesInput {
-  if (
-    !record(value) ||
-    Object.keys(value).length !== 5 ||
-    Object.keys(value).some((key) => !['user', 'host', 'privileges', 'target', 'confirmation'].includes(key))
-  )
-    fail();
+  if (!record(value) || Object.keys(value).some((key) => !['user', 'host', 'privileges', 'target', 'confirmation'].includes(key))) fail();
   try {
     if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_MIGRATION_GRANT_PAYLOAD_BYTES) fail();
   } catch {
@@ -104,11 +99,12 @@ export function normalizeGrantMigrationPrivilegesInput(value: unknown): GrantMig
   }
   const confirmation = value.confirmation;
   if (
-    typeof confirmation !== 'string' ||
-    confirmation.length === 0 ||
-    confirmation.length > MAX_MIGRATION_GRANT_CONFIRMATION_LENGTH ||
-    confirmation.includes('\0') ||
-    /[\r\n]/u.test(confirmation)
+    confirmation !== undefined &&
+    (typeof confirmation !== 'string' ||
+      confirmation.length === 0 ||
+      confirmation.length > MAX_MIGRATION_GRANT_CONFIRMATION_LENGTH ||
+      confirmation.includes('\0') ||
+      /[\r\n]/u.test(confirmation))
   )
     fail();
   return Object.freeze({
@@ -164,7 +160,7 @@ export function grantMigrationPrivilegesInputJsonSchema(): Record<string, unknow
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['user', 'host', 'privileges', 'target', 'confirmation'],
+    required: ['user', 'host', 'privileges', 'target'],
     properties: {
       user: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_GRANT_USER_LENGTH, pattern: USER.source },
       host: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_GRANT_HOST_LENGTH, pattern: HOST.source },

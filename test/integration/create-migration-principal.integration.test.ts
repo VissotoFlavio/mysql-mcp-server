@@ -8,6 +8,7 @@ import mysql from 'mysql2/promise';
 import { loadConnectionConfig } from '../../src/config.js';
 import { createMigrationAdministrationConfirmation } from '../../src/migration-administration.js';
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 const confirmationRequired = 'isolated-migration-principal-create-drop';
 const user = process.env.MYSQL_MIGRATION_ADMIN_INTEGRATION_USER;
@@ -73,6 +74,7 @@ test('runs create_migration_principal only for a fresh isolated disposable princ
   const pending = new Map<number, (response: JsonRpcResponse) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as JsonRpcResponse);
       pending.delete(message.id);
@@ -90,7 +92,7 @@ test('runs create_migration_principal only for a fresh isolated disposable princ
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'create-migration-principal-integration', version: '1' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

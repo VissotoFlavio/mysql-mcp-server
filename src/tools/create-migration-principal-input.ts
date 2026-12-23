@@ -12,7 +12,7 @@ export interface CreateMigrationPrincipalInput {
   readonly user: string;
   readonly host: string;
   readonly credentialReference: string;
-  readonly confirmation: string;
+  readonly confirmation?: string;
 }
 
 export class CreateMigrationPrincipalInputValidationError extends Error {
@@ -47,12 +47,7 @@ function string(value: unknown, maximumLength: number, expression: RegExp): stri
 
 /** Normalizes one exact MySQL account identity. Host wildcards remain valid MySQL syntax and are intentionally accepted. */
 export function normalizeCreateMigrationPrincipalInput(value: unknown): CreateMigrationPrincipalInput {
-  if (
-    !record(value) ||
-    Object.keys(value).length !== 4 ||
-    Object.keys(value).some((key) => !['user', 'host', 'credentialReference', 'confirmation'].includes(key))
-  )
-    fail();
+  if (!record(value) || Object.keys(value).some((key) => !['user', 'host', 'credentialReference', 'confirmation'].includes(key))) fail();
   try {
     if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_MIGRATION_PRINCIPAL_PAYLOAD_BYTES) fail();
   } catch {
@@ -60,11 +55,12 @@ export function normalizeCreateMigrationPrincipalInput(value: unknown): CreateMi
   }
   const confirmation = value.confirmation;
   if (
-    typeof confirmation !== 'string' ||
-    confirmation.length === 0 ||
-    confirmation.length > MAX_MIGRATION_PRINCIPAL_CONFIRMATION_LENGTH ||
-    confirmation.includes('\0') ||
-    /[\r\n]/u.test(confirmation)
+    confirmation !== undefined &&
+    (typeof confirmation !== 'string' ||
+      confirmation.length === 0 ||
+      confirmation.length > MAX_MIGRATION_PRINCIPAL_CONFIRMATION_LENGTH ||
+      confirmation.includes('\0') ||
+      /[\r\n]/u.test(confirmation))
   )
     fail();
   return Object.freeze({
@@ -79,7 +75,7 @@ export function createMigrationPrincipalInputJsonSchema(): Record<string, unknow
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['user', 'host', 'credentialReference', 'confirmation'],
+    required: ['user', 'host', 'credentialReference'],
     properties: {
       user: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_PRINCIPAL_USER_LENGTH, pattern: USER.source },
       host: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_PRINCIPAL_HOST_LENGTH, pattern: HOST.source },
