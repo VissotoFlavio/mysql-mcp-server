@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.26.0 - 2026-12-23
+
 - [#282](https://github.com/VissotoFlavio/mysql-mcp-server/issues/282) adds optional approval for all SQL and writes in the current context window. Per-call approval remains the default.
 
 ## 0.25.0 - 2026-12-23
