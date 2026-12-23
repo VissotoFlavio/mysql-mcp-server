@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateAlterTableModifyColumnMetadata, verifyAlterTableModifyColumnMetadata } from '../db/metadata.js';
 import { createAlterTableModifyColumnStatement, DdlResultError, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   alterTableModifyColumnInputJsonSchema,
@@ -78,14 +79,16 @@ export function registerAlterTableModifyColumnTool(server: McpServer, mysql: Con
     {
       title: 'Modify one bounded MySQL column definition',
       description:
-        'Applies one preflighted, widening-only column definition change. The operation is non-idempotent, audited, and requires DDL opt-in.',
+        'Applies one preflighted, widening-only column definition change. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeAlterTableModifyColumnInput(input);
+        const approval = requestWriteApproval(server, ctx, 'alter_table_modify_column', input);
+        if (approval) return approval;
         const prepared = await validateAlterTableModifyColumnMetadata(mysql, normalized);
         const [result, operationId] = await mysql.ddl.executeAlterTableModifyColumnWithOperationId(
           createAlterTableModifyColumnStatement(prepared),

@@ -2,6 +2,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { createCreateTableStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { createTableInputJsonSchema, normalizeCreateTableInput, type CreateTableInput } from './create-table-input.js';
 
@@ -177,14 +178,17 @@ export function registerCreateTableTool(server: McpServer, mysql: ConnectionLaye
     'create_table',
     {
       title: 'Create a bounded MySQL table',
-      description: 'Creates one table from a validated structured specification. The operation is non-idempotent, audited, and requires DDL opt-in.',
+      description:
+        'Creates one table from a validated structured specification. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeCreateTableInput(input);
+        const approval = requestWriteApproval(server, ctx, 'create_table', input);
+        if (approval) return approval;
         const statement = createCreateTableStatement(normalized);
         const [result, operationId] = await mysql.ddl.executeCreateTableWithOperationId(statement);
         const response: CreateTableResult = {

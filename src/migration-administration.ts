@@ -45,7 +45,6 @@ export interface MigrationPrincipalCredentialReference {
 }
 
 export interface MigrationAdministrationConfig {
-  readonly enabled: Readonly<Record<MigrationAdministrationOperation, boolean>>;
   readonly credentialReferences: Readonly<Record<string, MigrationPrincipalCredentialReference>>;
 }
 
@@ -87,14 +86,7 @@ export interface MigrationAdministrationAuditAttempt {
 }
 
 const CREDENTIAL_REFERENCES_ENVIRONMENT_NAME = 'MYSQL_MIGRATION_ADMIN_CREDENTIAL_REFERENCES';
-const OPERATION_ENVIRONMENT_NAMES: Readonly<Record<MigrationAdministrationOperation, string>> = Object.freeze({
-  create_migration_principal: 'MYSQL_MIGRATION_ADMIN_CREATE_PRINCIPAL_ENABLED',
-  grant_migration_privileges: 'MYSQL_MIGRATION_ADMIN_GRANT_PRIVILEGES_ENABLED',
-  revoke_migration_privileges: 'MYSQL_MIGRATION_ADMIN_REVOKE_PRIVILEGES_ENABLED',
-  inspect_binary_log_trust: 'MYSQL_MIGRATION_ADMIN_BINARY_LOG_TRUST_ENABLED',
-  set_binary_log_trust: 'MYSQL_MIGRATION_ADMIN_BINARY_LOG_TRUST_ENABLED',
-  create_append_only_trigger: 'MYSQL_MIGRATION_ADMIN_CREATE_APPEND_ONLY_TRIGGER_ENABLED',
-});
+
 const REFERENCE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 const PASSWORD_ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
 const IDENTIFIER = /^(?=.{1,4096}$)[^\0\r\n]+$/u;
@@ -200,14 +192,6 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function optionalBoolean(environment: Environment, name: string): boolean {
-  const value = environment[name];
-  if (value === undefined) return false;
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  configurationError();
-}
-
 function readCredentialReferences(environment: Environment): Readonly<Record<string, MigrationPrincipalCredentialReference>> {
   const raw = environment[CREDENTIAL_REFERENCES_ENVIRONMENT_NAME];
   if (raw === undefined) return Object.freeze(Object.create(null) as Record<string, MigrationPrincipalCredentialReference>);
@@ -239,17 +223,10 @@ function readCredentialReferences(environment: Environment): Readonly<Record<str
   return Object.freeze(references);
 }
 
-/** Loads the closed, disabled-by-default configuration for future migration-administration tools. */
+/** Loads credential references for migration administration. */
 export function loadMigrationAdministrationConfig(environment: Environment = process.env): MigrationAdministrationConfig {
   if (!environment || typeof environment !== 'object') configurationError();
-  const enabled = Object.freeze(
-    Object.fromEntries(
-      MIGRATION_ADMINISTRATION_OPERATIONS.map((operation) => [operation, optionalBoolean(environment, OPERATION_ENVIRONMENT_NAMES[operation])]),
-    ) as Record<MigrationAdministrationOperation, boolean>,
-  );
-  const credentialReferences = readCredentialReferences(environment);
-  if (enabled.create_migration_principal && Object.keys(credentialReferences).length === 0) configurationError();
-  return Object.freeze({ enabled, credentialReferences });
+  return Object.freeze({ credentialReferences: readCredentialReferences(environment) });
 }
 
 /** Resolves a configured secret only for the internal principal-creation executor; callers must never log or return it. */
@@ -258,7 +235,6 @@ export function resolveMigrationPrincipalPassword(
   reference: string,
   environment: Environment = process.env,
 ): string {
-  if (!config.enabled.create_migration_principal) throw new MigrationAdministrationCapabilityDisabledError();
   if (!REFERENCE_NAME.test(reference) || !Object.hasOwn(config.credentialReferences, reference)) configurationError();
   const value = environment[config.credentialReferences[reference].passwordEnv];
   if (typeof value !== 'string' || value.length === 0) configurationError();

@@ -4,7 +4,6 @@ import { binaryLogTrustAuditTarget, binaryLogTrustTransitionTarget, readBinaryLo
 import { readMigrationAdministrationEffectivePrincipal } from '../db/migration-principal-metadata.js';
 import { createSetBinaryLogTrustStatement, type ConnectionLayerBundle } from '../db/pool.js';
 import {
-  MigrationAdministrationCapabilityDisabledError,
   MigrationAdministrationConflictError,
   MigrationAdministrationExecutionError,
   assertMigrationAdministrationConfirmation,
@@ -14,6 +13,7 @@ import {
   type MigrationAdministrationAuditWriter,
   type MigrationAdministrationConfig,
 } from '../migration-administration.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { normalizeSetBinaryLogTrustInput, setBinaryLogTrustInputJsonSchema, type SetBinaryLogTrustInput } from './binary-log-trust-input.js';
 
@@ -220,8 +220,8 @@ const setOutputSchema: StandardSchemaWithJSON<SetBinaryLogTrustResult | BinaryLo
   },
 };
 
-/** Registers the read-only, independently enabled inspection of the trigger binary-log prerequisite. */
-export function registerInspectBinaryLogTrustTool(server: McpServer, mysql: ConnectionLayerBundle, options: BinaryLogTrustOptions): void {
+/** Registers the read-only inspection of the trigger binary-log prerequisite. */
+export function registerInspectBinaryLogTrustTool(server: McpServer, mysql: ConnectionLayerBundle): void {
   server.registerTool(
     'inspect_binary_log_trust',
     {
@@ -234,7 +234,6 @@ export function registerInspectBinaryLogTrustTool(server: McpServer, mysql: Conn
     },
     async () => {
       try {
-        if (!options.configuration.enabled.inspect_binary_log_trust) throw new MigrationAdministrationCapabilityDisabledError();
         const result = await readBinaryLogTrustPrerequisite(mysql);
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
       } catch (error) {
@@ -256,12 +255,14 @@ export function registerSetBinaryLogTrustTool(server: McpServer, mysql: Connecti
       outputSchema: setOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       let audit: ReturnType<typeof createMigrationAdministrationAuditAttempt> | undefined;
       try {
-        if (!options.configuration.enabled.set_binary_log_trust) throw new MigrationAdministrationCapabilityDisabledError();
         const normalized = normalizeSetBinaryLogTrustInput(input);
-        assertMigrationAdministrationConfirmation('set_binary_log_trust', binaryLogTrustTransitionTarget(normalized), normalized.confirmation);
+        const approval = requestWriteApproval(server, ctx, 'set_binary_log_trust', input);
+        if (approval) return approval;
+        if (normalized.confirmation !== undefined)
+          assertMigrationAdministrationConfirmation('set_binary_log_trust', binaryLogTrustTransitionTarget(normalized), normalized.confirmation);
         const previous = await readBinaryLogTrustPrerequisite(mysql);
         const effectivePrincipal = await readMigrationAdministrationEffectivePrincipal(mysql);
         audit = createMigrationAdministrationAuditAttempt(

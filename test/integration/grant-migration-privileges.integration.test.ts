@@ -12,6 +12,7 @@ import { createMigrationAdministrationConfirmation } from '../../src/migration-a
 import { createMcpApplication } from '../../src/server.js';
 import { normalizeGrantMigrationPrivilegesInput } from '../../src/tools/grant-migration-privileges-input.js';
 import { normalizeRevokeMigrationPrivilegesInput } from '../../src/tools/revoke-migration-privileges-input.js';
+import { approveWrite } from '../approve-write.js';
 
 const confirmationRequired = 'isolated-migration-grant-create-revoke-drop';
 const schema = process.env.MYSQL_MIGRATION_GRANT_INTEGRATION_SCHEMA;
@@ -111,6 +112,7 @@ test('runs grant_migration_privileges only for fresh isolated disposable schema 
   const pending = new Map<number, (response: JsonRpcResponse) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as JsonRpcResponse);
       pending.delete(message.id);
@@ -128,7 +130,7 @@ test('runs grant_migration_privileges only for fresh isolated disposable schema 
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'grant-migration-privileges-integration', version: '1' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

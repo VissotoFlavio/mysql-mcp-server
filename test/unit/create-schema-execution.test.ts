@@ -4,6 +4,7 @@ import test from 'node:test';
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -36,6 +37,7 @@ async function connectedApplication(environment: Record<string, string>) {
   const pending = new Map<number, (response: Response) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as Response);
       pending.delete(message.id);
@@ -51,7 +53,7 @@ async function connectedApplication(environment: Record<string, string>) {
   await client.start();
   await request('initialize', {
     protocolVersion: LATEST_PROTOCOL_VERSION,
-    capabilities: {},
+    capabilities: { elicitation: { form: {} } },
     clientInfo: { name: 'create-schema-test', version: '1' },
   });
   await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
@@ -133,6 +135,7 @@ test('returns a sanitized schema conflict without attempting driver DDL', async 
   const pending = new Map<number, (response: Response) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as Response);
       pending.delete(message.id);
@@ -149,7 +152,7 @@ test('returns a sanitized schema conflict without attempting driver DDL', async 
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'create-schema-conflict-test', version: '1' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

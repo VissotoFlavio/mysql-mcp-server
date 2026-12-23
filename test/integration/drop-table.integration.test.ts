@@ -6,6 +6,7 @@ import mysql from 'mysql2/promise';
 
 import { loadConnectionConfig } from '../../src/config.js';
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 interface JsonRpcResponse {
   readonly result?: Record<string, unknown>;
@@ -31,6 +32,7 @@ test('runs the controlled drop_table contract against one isolated temporary tab
   let tableCreated = false;
   let tableDropped = false;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as JsonRpcResponse);
       pending.delete(message.id);
@@ -48,7 +50,7 @@ test('runs the controlled drop_table contract against one isolated temporary tab
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'drop-table-integration', version: '1.0.0' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

@@ -5,7 +5,6 @@ import { migrationRevokeTarget, validateMigrationGrantPrincipal, validateMigrati
 import { readMigrationAdministrationEffectivePrincipal } from '../db/migration-principal-metadata.js';
 import { createRevokeMigrationPrivilegesStatement, type ConnectionLayerBundle } from '../db/pool.js';
 import {
-  MigrationAdministrationCapabilityDisabledError,
   assertMigrationAdministrationConfirmation,
   createMigrationAdministrationAuditAttempt,
   toSafeMigrationAdministrationOutcome,
@@ -13,6 +12,7 @@ import {
   type MigrationAdministrationAuditWriter,
   type MigrationAdministrationConfig,
 } from '../migration-administration.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import type { MigrationGrantTarget } from './grant-migration-privileges-input.js';
 import {
@@ -141,7 +141,7 @@ function errorResult(error: unknown) {
   return { content: [{ type: 'text' as const, text: outcome.message }], structuredContent, isError: true };
 }
 
-/** Registers the independently opt-in, structured schema-, table-, and column-scoped REVOKE tool. */
+/** Registers the  structured schema-, table-, and column-scoped REVOKE tool. */
 export function registerRevokeMigrationPrivilegesTool(
   server: McpServer,
   mysql: ConnectionLayerBundle,
@@ -157,13 +157,15 @@ export function registerRevokeMigrationPrivilegesTool(
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       let audit: ReturnType<typeof createMigrationAdministrationAuditAttempt> | undefined;
       try {
-        if (!options.configuration.enabled.revoke_migration_privileges) throw new MigrationAdministrationCapabilityDisabledError();
         const normalized = normalizeRevokeMigrationPrivilegesInput(input);
+        const approval = requestWriteApproval(server, ctx, 'revoke_migration_privileges', input);
+        if (approval) return approval;
         const target = migrationRevokeTarget(normalized);
-        assertMigrationAdministrationConfirmation('revoke_migration_privileges', target, normalized.confirmation);
+        if (normalized.confirmation !== undefined)
+          assertMigrationAdministrationConfirmation('revoke_migration_privileges', target, normalized.confirmation);
         const effectivePrincipal = await readMigrationAdministrationEffectivePrincipal(mysql);
         audit = createMigrationAdministrationAuditAttempt(
           { operation: 'revoke_migration_privileges', effectivePrincipal, target },

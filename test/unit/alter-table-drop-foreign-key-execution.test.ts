@@ -4,6 +4,7 @@ import test from 'node:test';
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -36,6 +37,7 @@ test('runs DROP FOREIGN KEY once after metadata preflight and sanitizes driver f
   let id = 0;
   const pending = new Map<number, (value: { result?: Record<string, unknown> }) => void>();
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number')
       pending.get(message.id)?.(message as { result?: Record<string, unknown> });
   };
@@ -49,7 +51,7 @@ test('runs DROP FOREIGN KEY once after metadata preflight and sanitizes driver f
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'drop-fk-test', version: '1.0.0' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

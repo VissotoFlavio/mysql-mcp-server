@@ -4,6 +4,7 @@ import test from 'node:test';
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -16,6 +17,7 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
   const pending = new Map<number, (response: Response) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as Response);
       pending.delete(message.id);
@@ -29,7 +31,11 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
     await client.send({ jsonrpc: '2.0', id, method, params } as never);
     return response;
   };
-  await request('initialize', { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'drop-column-test', version: '1' } });
+  await request('initialize', {
+    protocolVersion: LATEST_PROTOCOL_VERSION,
+    capabilities: { elicitation: { form: {} } },
+    clientInfo: { name: 'drop-column-test', version: '1' },
+  });
   await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
   return { request };
 }

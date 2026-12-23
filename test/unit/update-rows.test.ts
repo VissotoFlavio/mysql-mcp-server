@@ -6,6 +6,7 @@ import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotoco
 import { MAX_DML_FILTER_IN_VALUES, MAX_DML_FILTERS, MAX_DML_LIMIT } from '../../src/db/dml-builder.js';
 import { createMcpApplication } from '../../src/server.js';
 import { MAX_DML_COLUMNS, MAX_DML_PARAMETERS, MAX_DML_PAYLOAD_BYTES } from '../../src/tools/dml-input.js';
+import { approveWrite } from '../approve-write.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -113,6 +114,7 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
   const pending = new Map<number, (response: JsonRpcResponse) => void>();
   let requestId = 0;
   clientTransport.onmessage = (message) => {
+    if (approveWrite(clientTransport, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as JsonRpcResponse);
       pending.delete(message.id);
@@ -128,7 +130,7 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
   };
   await request('initialize', {
     protocolVersion: LATEST_PROTOCOL_VERSION,
-    capabilities: {},
+    capabilities: { elicitation: { form: {} } },
     clientInfo: { name: 'update-rows-unit-test', version: '1.0.0' },
   });
   await clientTransport.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

@@ -10,6 +10,7 @@ import { migrationTriggerTarget } from '../../src/db/migration-trigger-metadata.
 import { createMigrationAdministrationConfirmation } from '../../src/migration-administration.js';
 import { createMcpApplication } from '../../src/server.js';
 import { normalizeCreateAppendOnlyTriggerInput } from '../../src/tools/create-append-only-trigger-input.js';
+import { approveWrite } from '../approve-write.js';
 
 const confirmationRequired = 'isolated-migration-trigger-create-drop';
 const schema = process.env.MYSQL_MIGRATION_TRIGGER_INTEGRATION_SCHEMA;
@@ -95,6 +96,7 @@ test('runs create_append_only_trigger only for a fresh isolated disposable schem
   const pending = new Map<number, (response: JsonRpcResponse) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as JsonRpcResponse);
       pending.delete(message.id);
@@ -112,7 +114,7 @@ test('runs create_append_only_trigger only for a fresh isolated disposable schem
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'create-append-only-trigger-integration', version: '1' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

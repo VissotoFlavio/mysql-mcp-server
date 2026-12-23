@@ -6,6 +6,7 @@ import mysql from 'mysql2/promise';
 
 import { loadConnectionConfig } from '../../src/config.js';
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 interface JsonRpcResponse {
   readonly result?: Record<string, unknown>;
@@ -59,6 +60,7 @@ test('runs the direct drop_schema lifecycle only for one disposable schema', { s
     const pending = new Map<number, (response: JsonRpcResponse) => void>();
     let requestId = 0;
     client.onmessage = (message) => {
+      if (approveWrite(client, message)) return;
       if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
         pending.get(message.id)?.(message as JsonRpcResponse);
         pending.delete(message.id);
@@ -75,7 +77,7 @@ test('runs the direct drop_schema lifecycle only for one disposable schema', { s
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'drop-schema-integration', version: '1.0.0' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

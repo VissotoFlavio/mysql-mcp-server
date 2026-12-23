@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateDropIndexMetadata, verifyDropIndexMetadata } from '../db/metadata.js';
 import { createDropIndexStatement, DdlResultError, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { dropIndexInputJsonSchema, normalizeDropIndexInput, type DropIndexInput } from './drop-index-input.js';
 
@@ -70,14 +71,16 @@ export function registerDropIndexTool(server: McpServer, mysql: ConnectionLayerB
     {
       title: 'Drop one bounded MySQL secondary index',
       description:
-        'Drops one explicitly named removable secondary non-unique B-tree index after metadata preflight and post-execution verification. The operation is destructive, audited, requires DDL opt-in, and is never retried automatically.',
+        'Drops one explicitly named removable secondary non-unique B-tree index after metadata preflight and post-execution verification. The operation is destructive, audited, requires user approval, and is never retried automatically.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeDropIndexInput(input);
+        const approval = requestWriteApproval(server, ctx, 'drop_index', input);
+        if (approval) return approval;
         await validateDropIndexMetadata(mysql, normalized.schema, normalized.table, normalized.index);
         const [result, operationId] = await mysql.ddl.executeDropIndexWithOperationId(createDropIndexStatement(normalized), async () => {
           try {

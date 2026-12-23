@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateCreateSchemaMetadata } from '../db/metadata.js';
 import { createCreateSchemaStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { createSchemaInputJsonSchema, normalizeCreateSchemaInput, type CreateSchemaInput } from './create-schema-input.js';
 
@@ -127,21 +128,23 @@ function errorResult(error: unknown) {
   return { content: [{ type: 'text' as const, text: outcome.message }], structuredContent, isError: true };
 }
 
-/** Registers the strict, opt-in CREATE SCHEMA operation. */
+/** Registers the strict CREATE SCHEMA operation. */
 export function registerCreateSchemaTool(server: McpServer, mysql: ConnectionLayerBundle): void {
   server.registerTool(
     'create_schema',
     {
       title: 'Create a controlled MySQL schema',
       description:
-        'Creates one absent MySQL schema from a strict identifier and optional allowlisted charset/collation. The operation is non-idempotent, audited, and requires both DDL opt-ins.',
+        'Creates one absent MySQL schema from a strict identifier and optional allowlisted charset/collation. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeCreateSchemaInput(input);
+        const approval = requestWriteApproval(server, ctx, 'create_schema', input);
+        if (approval) return approval;
         await validateCreateSchemaMetadata(mysql, normalized.schema);
         const [result, operationId] = await mysql.ddl.executeCreateSchemaWithOperationId(createCreateSchemaStatement(normalized));
         const response: CreateSchemaResult = Object.freeze({

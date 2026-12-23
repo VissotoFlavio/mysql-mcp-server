@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import test from 'node:test';
+
+import { InMemoryTransport, LATEST_PROTOCOL_VERSION, type McpServer, type ServerContext } from '@modelcontextprotocol/server';
+
+import { createMcpApplication } from '../../src/server.js';
+import { requestWriteApproval } from '../../src/write-approval.js';
+
+import { validEnvironment } from './fixtures.js';
+
+async function run(sql: string, action: string, fail = false) {
+  const prompts: unknown[] = [];
+  const calls: string[] = [];
+  let destroyed = 0;
+  const app = createMcpApplication({
+    environment: validEnvironment(),
+    driver: {
+      createPool(options) {
+        assert.equal(options.multipleStatements, false);
+        assert.deepEqual(options.flags, ['-LOCAL_FILES']);
+        return {
+          async end() {},
+          async getConnection() {
+            return {
+              destroy() {
+                destroyed++;
+              },
+              connection: {
+                query(options: { sql: string }) {
+                  calls.push(options.sql);
+                  const query = new EventEmitter();
+                  queueMicrotask(() => {
+                    if (fail) {
+                      query.emit('error', new Error('sensitive driver details'));
+                      return;
+                    }
+                    if (sql.startsWith('SELECT')) {
+                      query.emit('fields', [{ name: 'value' }]);
+                      for (let i = 0; i < 101; i++) query.emit('result', [i], 0);
+                    } else query.emit('result', { affectedRows: 5000 });
+                    query.emit('end');
+                  });
+                  return query;
+                },
+              },
+            };
+          },
+        } as never;
+      },
+    },
+  });
+  const [client, server] = InMemoryTransport.createLinkedPair();
+  try {
+    await app.server.connect(server);
+    await client.start();
+    const send = async (id: number, method: string, params: unknown) =>
+      new Promise<unknown>((resolve, reject) => {
+        client.onmessage = (message) => {
+          if ('method' in message && message.method === 'elicitation/create' && 'id' in message) {
+            prompts.push(message.params);
+            void client
+              .send({
+                jsonrpc: '2.0',
+                id: message.id,
+                result: action === 'accept' || action === 'false' ? { action: 'accept', content: { approve: action === 'accept' } } : { action },
+              })
+              .catch(reject);
+          } else if ('id' in message && message.id === id) resolve(message);
+        };
+        void client.send({ jsonrpc: '2.0', id, method, params } as never).catch(reject);
+      });
+    await send(1, 'initialize', {
+      protocolVersion: LATEST_PROTOCOL_VERSION,
+      capabilities: action === 'unsupported' ? {} : { elicitation: { form: {} } },
+      clientInfo: { name: 'test', version: '1' },
+    });
+    await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
+    const result = await send(2, 'tools/call', { name: 'execute_sql', arguments: { sql } });
+    return { calls, prompts, destroyed, response: JSON.stringify(result) };
+  } finally {
+    await app.close();
+  }
+}
+
+test('executes unfiltered writes verbatim after one approval and discards session state', async () => {
+  for (const sql of ["UPDATE demo SET label = 'a;b'", 'DELETE FROM demo']) {
+    const result = await run(sql, 'accept');
+    assert.equal(result.prompts.length, 1);
+    assert.match(JSON.stringify(result.prompts), /demo/u);
+    assert.deepEqual(result.calls, [sql]);
+    assert.equal(result.destroyed, 1);
+    assert.match(result.response, /"affectedRows":5000/u);
+  }
+});
+
+test('does not execute on refusal, cancellation, unchecked approval, invalid input or missing capability', async () => {
+  for (const action of ['decline', 'cancel', 'false', 'unsupported']) {
+    const result = await run('DELETE FROM demo', action);
+    assert.deepEqual(result.calls, []);
+    assert.equal(result.prompts.length, action === 'unsupported' ? 0 : 1);
+  }
+  assert.equal((await run('  ', 'accept')).prompts.length, 0);
+});
+
+test('bounds output and sanitizes uncertain outcomes without retrying', async () => {
+  const read = await run('SELECT value FROM demo', 'accept');
+  assert.match(read.response, /"truncated":true/u);
+  assert.doesNotMatch(read.response, /\[100\]/u);
+  const failed = await run('DROP TABLE demo', 'accept', true);
+  assert.equal(failed.destroyed, 1);
+  assert.equal(failed.calls.length, 1);
+  assert.match(failed.response, /MYSQL_SQL_OUTCOME_UNKNOWN/u);
+  assert.doesNotMatch(failed.response, /sensitive|DROP TABLE/u);
+});
+
+test('rejects forged, changed and replayed approvals', () => {
+  const server = {} as McpServer;
+  const ask = (sql: string, state?: string) =>
+    requestWriteApproval(
+      server,
+      {
+        mcpReq: { requestState: () => state, inputResponses: state ? { approval: { action: 'accept', content: { approve: true } } } : undefined },
+      } as unknown as ServerContext,
+      'execute_sql',
+      { sql },
+    );
+  const first = ask('original');
+  assert.ok(first && 'requestState' in first && typeof first.requestState === 'string');
+  assert.ok(ask('changed', first.requestState));
+  assert.ok(ask('original', first.requestState));
+  assert.ok(ask('original', 'forged'));
+  const second = ask('original');
+  assert.ok(second && 'requestState' in second && typeof second.requestState === 'string');
+  assert.equal(ask('original', second.requestState), undefined);
+  assert.ok(ask('original', second.requestState));
+});

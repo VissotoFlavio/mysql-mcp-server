@@ -39,6 +39,7 @@ import { registerDropIndexTool } from './tools/drop-index.js';
 import { registerDropSchemaTool } from './tools/drop-schema.js';
 import { registerDropTableTool } from './tools/drop-table.js';
 import { registerDropViewTool } from './tools/drop-view.js';
+import { registerExecuteSqlTool } from './tools/execute-sql.js';
 import { registerExplainQueryTool } from './tools/explain.js';
 import { registerGrantMigrationPrivilegesTool } from './tools/grant-migration-privileges.js';
 import { registerInsertRowsTool } from './tools/insert-rows.js';
@@ -102,50 +103,36 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   registerDescribeTableTool(server, mysql);
   registerReadOnlyQueryTool(server, mysql);
   registerExplainQueryTool(server, mysql);
+  registerExecuteSqlTool(server, mysql);
   registerInsertRowsTool(server, mysql);
   registerDmlPreviewTools(server, mysql);
   registerUpdateRowsTool(server, mysql);
   registerDeleteRowsTool(server, mysql);
-  if (migrationAdministration.enabled.create_migration_principal) {
-    registerCreateMigrationPrincipalTool(server, mysql, {
-      configuration: migrationAdministration,
-      environment,
-      auditWriter: options.migrationAdministrationAuditWriter,
-    });
-  }
-  if (migrationAdministration.enabled.grant_migration_privileges) {
-    registerGrantMigrationPrivilegesTool(server, mysql, {
-      configuration: migrationAdministration,
-      environment,
-      auditWriter: options.migrationAdministrationAuditWriter,
-    });
-  }
-  if (migrationAdministration.enabled.revoke_migration_privileges) {
-    registerRevokeMigrationPrivilegesTool(server, mysql, {
-      configuration: migrationAdministration,
-      environment,
-      auditWriter: options.migrationAdministrationAuditWriter,
-    });
-  }
-  if (migrationAdministration.enabled.inspect_binary_log_trust) {
-    registerInspectBinaryLogTrustTool(server, mysql, {
-      configuration: migrationAdministration,
-      auditWriter: options.migrationAdministrationAuditWriter,
-    });
-  }
-  if (migrationAdministration.enabled.set_binary_log_trust) {
-    registerSetBinaryLogTrustTool(server, mysql, {
-      configuration: migrationAdministration,
-      auditWriter: options.migrationAdministrationAuditWriter,
-    });
-  }
-  if (migrationAdministration.enabled.create_append_only_trigger) {
-    registerCreateAppendOnlyTriggerTool(server, mysql, {
-      configuration: migrationAdministration,
-      environment,
-      auditWriter: options.migrationAdministrationAuditWriter,
-    });
-  }
+  registerCreateMigrationPrincipalTool(server, mysql, {
+    configuration: migrationAdministration,
+    environment,
+    auditWriter: options.migrationAdministrationAuditWriter,
+  });
+  registerGrantMigrationPrivilegesTool(server, mysql, {
+    configuration: migrationAdministration,
+    environment,
+    auditWriter: options.migrationAdministrationAuditWriter,
+  });
+  registerRevokeMigrationPrivilegesTool(server, mysql, {
+    configuration: migrationAdministration,
+    environment,
+    auditWriter: options.migrationAdministrationAuditWriter,
+  });
+  registerInspectBinaryLogTrustTool(server, mysql);
+  registerSetBinaryLogTrustTool(server, mysql, {
+    configuration: migrationAdministration,
+    auditWriter: options.migrationAdministrationAuditWriter,
+  });
+  registerCreateAppendOnlyTriggerTool(server, mysql, {
+    configuration: migrationAdministration,
+    environment,
+    auditWriter: options.migrationAdministrationAuditWriter,
+  });
   registerCreateSchemaTool(server, mysql);
   registerCreateTableTool(server, mysql);
   registerCreateViewTool(server, mysql);

@@ -5,6 +5,7 @@ import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotoco
 import mysql from 'mysql2/promise';
 
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 const enabled =
   process.env.MYSQL_INTEGRATION_TEST === 'true' &&
@@ -29,6 +30,7 @@ test('runs the DML contract directly against a pre-provisioned isolated table', 
   const pending = new Map<number, (response: { result?: Record<string, unknown> }) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as { result?: Record<string, unknown> });
       pending.delete(message.id);
@@ -45,7 +47,7 @@ test('runs the DML contract directly against a pre-provisioned isolated table', 
     await client.start();
     await request('initialize', {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: { elicitation: { form: {} } },
       clientInfo: { name: 'dml-integration', version: '1.0.0' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

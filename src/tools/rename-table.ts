@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateRenameTableMetadata } from '../db/metadata.js';
 import { createRenameTableStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { normalizeRenameTableInput, renameTableInputJsonSchema, type RenameTableInput } from './rename-table-input.js';
 
@@ -58,14 +59,16 @@ export function registerRenameTableTool(server: McpServer, mysql: ConnectionLaye
     'rename_table',
     {
       title: 'Rename one bounded MySQL table',
-      description: 'Renames one existing base table within its schema. The operation is non-idempotent, audited, and requires DDL opt-in.',
+      description: 'Renames one existing base table within its schema. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeRenameTableInput(input);
+        const approval = requestWriteApproval(server, ctx, 'rename_table', input);
+        if (approval) return approval;
         await validateRenameTableMetadata(mysql, normalized.schema, normalized.table, normalized.newTable);
         const [result, operationId] = await mysql.ddl.executeRenameTableWithOperationId(createRenameTableStatement(normalized));
         const response: Result = {
