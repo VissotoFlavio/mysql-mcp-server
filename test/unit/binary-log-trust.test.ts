@@ -12,6 +12,7 @@ import {
   normalizeSetBinaryLogTrustInput,
   type SetBinaryLogTrustInput,
 } from '../../src/tools/binary-log-trust-input.js';
+import { approveWrite } from '../approve-write.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -78,6 +79,7 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
   const pending = new Map<number, (response: Response) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as Response);
       pending.delete(message.id);
@@ -93,7 +95,7 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
   await client.start();
   await request('initialize', {
     protocolVersion: LATEST_PROTOCOL_VERSION,
-    capabilities: {},
+    capabilities: { elicitation: { form: {} } },
     clientInfo: { name: 'binary-log-trust-test', version: '1' },
   });
   await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
@@ -187,7 +189,7 @@ test('normalizes only the known MySQL boolean representations', async () => {
 test('transitions only after expected-state preflight, verifies the effective value, and supports explicit restoration', async () => {
   const context = await connectedApplication();
   try {
-    const enabled = await context.request('tools/call', { name: 'set_binary_log_trust', arguments: input() });
+    const enabled = await context.request('tools/call', { name: 'set_binary_log_trust', arguments: { expectedEnabled: false, enabled: true } });
     assert.equal(enabled.result?.isError, undefined);
     assert.deepEqual(context.executeOptions, { sql: 'SET GLOBAL log_bin_trust_function_creators = 1', timeout: 30_000 });
     assert.deepEqual((enabled.result?.structuredContent as Record<string, unknown>).previousEnabled, false);

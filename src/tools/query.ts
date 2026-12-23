@@ -5,11 +5,11 @@ import type { FieldPacket, RowDataPacket } from 'mysql2';
 import mysql from 'mysql2/promise';
 
 import { QueryTimeoutError, ReadOnlyQueryError, type ConnectionLayer } from '../db/pool.js';
+import { MAX_QUERY_RESPONSE_BYTES, MAX_QUERY_RESULTS } from '../db/result-limits.js';
 import { assertBoundedSelectSql, SqlPolicyError } from '../db/sql-policy.js';
 
-export const MAX_QUERY_RESULTS = 100;
+export { MAX_QUERY_RESPONSE_BYTES, MAX_QUERY_RESULTS };
 export const MAX_QUERY_COLUMNS = 100;
-export const MAX_QUERY_RESPONSE_BYTES = 524_288;
 export const MAX_QUERY_SQL_LENGTH = 10_000;
 export const MAX_QUERY_PARAMETERS = 100;
 export const MAX_QUERY_PARAMETER_LENGTH = 8_192;

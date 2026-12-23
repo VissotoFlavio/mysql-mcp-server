@@ -8,7 +8,6 @@ import {
 } from '../db/migration-principal-metadata.js';
 import { createCreateMigrationPrincipalStatement, type ConnectionLayerBundle } from '../db/pool.js';
 import {
-  MigrationAdministrationCapabilityDisabledError,
   assertMigrationAdministrationConfirmation,
   createMigrationAdministrationAuditAttempt,
   resolveMigrationPrincipalPassword,
@@ -17,6 +16,7 @@ import {
   type MigrationAdministrationAuditWriter,
   type MigrationAdministrationConfig,
 } from '../migration-administration.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   createMigrationPrincipalInputJsonSchema,
@@ -137,7 +137,7 @@ function errorResult(error: unknown) {
   return { content: [{ type: 'text' as const, text: outcome.message }], structuredContent, isError: true };
 }
 
-/** Registers the bounded, opt-in migration-principal creation tool. */
+/** Registers the bounded migration-principal creation tool. */
 export function registerCreateMigrationPrincipalTool(
   server: McpServer,
   mysql: ConnectionLayerBundle,
@@ -148,18 +148,20 @@ export function registerCreateMigrationPrincipalTool(
     {
       title: 'Create one bounded MySQL migration principal',
       description:
-        'Creates one absent MySQL account from an exact user and host identity, an approved local credential reference, and a target-bound confirmation. The host supports valid MySQL wildcard syntax. Password values are never accepted in tool input or returned.',
+        'Creates one absent MySQL account from an exact user and host identity, an approved local credential reference, and interactive approval. The host supports valid MySQL wildcard syntax. Password values are never accepted in tool input or returned.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       let audit: ReturnType<typeof createMigrationAdministrationAuditAttempt> | undefined;
       try {
-        if (!options.configuration.enabled.create_migration_principal) throw new MigrationAdministrationCapabilityDisabledError();
         const normalized = normalizeCreateMigrationPrincipalInput(input);
+        const approval = requestWriteApproval(server, ctx, 'create_migration_principal', input);
+        if (approval) return approval;
         const target = migrationPrincipalTarget(normalized);
-        assertMigrationAdministrationConfirmation('create_migration_principal', target, normalized.confirmation);
+        if (normalized.confirmation !== undefined)
+          assertMigrationAdministrationConfirmation('create_migration_principal', target, normalized.confirmation);
         const effectivePrincipal = await readMigrationAdministrationEffectivePrincipal(mysql);
         audit = createMigrationAdministrationAuditAttempt(
           { operation: 'create_migration_principal', effectivePrincipal, target },

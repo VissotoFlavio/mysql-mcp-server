@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateAlterTableDropColumnMetadata, verifyAlterTableDropColumnMetadata } from '../db/metadata.js';
 import { createAlterTableDropColumnStatement, DdlResultError, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   alterTableDropColumnInputJsonSchema,
@@ -147,9 +148,11 @@ export function registerAlterTableDropColumnTool(server: McpServer, mysql: Conne
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeAlterTableDropColumnInput(input);
+        const approval = requestWriteApproval(server, ctx, 'alter_table_drop_column', input);
+        if (approval) return approval;
         await validateAlterTableDropColumnMetadata(mysql, normalized);
         const [result, operationId] = await mysql.ddl.executeAlterTableDropColumnWithOperationId(
           createAlterTableDropColumnStatement(normalized),

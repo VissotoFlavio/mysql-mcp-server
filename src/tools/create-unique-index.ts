@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateCreateUniqueIndexMetadata } from '../db/metadata.js';
 import { createCreateUniqueIndexStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { createUniqueIndexInputJsonSchema, normalizeCreateUniqueIndexInput, type CreateUniqueIndexInput } from './create-unique-index-input.js';
 
@@ -70,14 +71,16 @@ export function registerCreateUniqueIndexTool(server: McpServer, mysql: Connecti
     {
       title: 'Create a bounded MySQL unique index',
       description:
-        'Creates one validated unique B-tree index after checking metadata and duplicate tuples. The operation is non-idempotent, audited, and requires DDL opt-in.',
+        'Creates one validated unique B-tree index after checking metadata and duplicate tuples. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeCreateUniqueIndexInput(input);
+        const approval = requestWriteApproval(server, ctx, 'create_unique_index', input);
+        if (approval) return approval;
         await validateCreateUniqueIndexMetadata(mysql, normalized.schema, normalized.table, normalized.index, normalized.columns);
         const [result, operationId] = await mysql.ddl.executeCreateUniqueIndexWithOperationId(createCreateUniqueIndexStatement(normalized));
         const response: CreateUniqueIndexResult = {

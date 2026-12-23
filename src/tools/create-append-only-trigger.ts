@@ -5,7 +5,6 @@ import { readMigrationAdministrationEffectivePrincipal } from '../db/migration-p
 import { migrationTriggerTarget, validateMigrationTriggerPreflight } from '../db/migration-trigger-metadata.js';
 import { createCreateAppendOnlyTriggerStatement, type ConnectionLayerBundle } from '../db/pool.js';
 import {
-  MigrationAdministrationCapabilityDisabledError,
   assertMigrationAdministrationConfirmation,
   createMigrationAdministrationAuditAttempt,
   toSafeMigrationAdministrationOutcome,
@@ -13,6 +12,7 @@ import {
   type MigrationAdministrationAuditWriter,
   type MigrationAdministrationConfig,
 } from '../migration-administration.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   createAppendOnlyTriggerInputJsonSchema,
@@ -179,7 +179,7 @@ function errorResult(error: unknown) {
   return { content: [{ type: 'text' as const, text: outcome.message }], structuredContent, isError: true };
 }
 
-/** Registers the opt-in, fully declarative row-level INSERT trigger capability. */
+/** Registers the  fully declarative row-level INSERT trigger capability. */
 export function registerCreateAppendOnlyTriggerTool(server: McpServer, mysql: ConnectionLayerBundle, options: CreateAppendOnlyTriggerOptions): void {
   server.registerTool(
     'create_append_only_trigger',
@@ -191,13 +191,15 @@ export function registerCreateAppendOnlyTriggerTool(server: McpServer, mysql: Co
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       let audit: ReturnType<typeof createMigrationAdministrationAuditAttempt> | undefined;
       try {
-        if (!options.configuration.enabled.create_append_only_trigger) throw new MigrationAdministrationCapabilityDisabledError();
         const normalized = normalizeCreateAppendOnlyTriggerInput(input);
+        const approval = requestWriteApproval(server, ctx, 'create_append_only_trigger', input);
+        if (approval) return approval;
         const target = migrationTriggerTarget(normalized);
-        assertMigrationAdministrationConfirmation('create_append_only_trigger', target, normalized.confirmation);
+        if (normalized.confirmation !== undefined)
+          assertMigrationAdministrationConfirmation('create_append_only_trigger', target, normalized.confirmation);
         const effectivePrincipal = await readMigrationAdministrationEffectivePrincipal(mysql);
         audit = createMigrationAdministrationAuditAttempt(
           { operation: 'create_append_only_trigger', effectivePrincipal, target },

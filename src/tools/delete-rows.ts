@@ -5,6 +5,7 @@ import { toSafeDmlOutcome } from '../db/dml-audit.js';
 import { MAX_DML_FILTER_IN_VALUES, MAX_DML_FILTERS, MAX_DML_LIMIT, normalizeDmlFilters, type DmlFilter } from '../db/dml-builder.js';
 import { validateDmlMetadata } from '../db/metadata.js';
 import { createAuditedDmlStatement, type ConnectionLayerBundle, type DmlStatement, wasDmlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   assertDmlPayloadSize,
@@ -173,14 +174,16 @@ export function registerDeleteRowsTool(server: McpServer, mysql: ConnectionLayer
     'delete_rows',
     {
       title: 'Delete selected rows from a MySQL table',
-      description: `Deletes bounded selected rows from one validated MySQL base table using one prepared statement. The operation is destructive, non-idempotent, audited, and executes directly with the supplied structured input; cascades remain the schema's responsibility.`,
+      description: `Deletes bounded selected rows from one validated MySQL base table using one prepared statement. The operation is destructive, non-idempotent, audited, and requires approval for the supplied structured input; cascades remain the schema's responsibility.`,
       inputSchema: deleteRowsInputSchema,
       outputSchema: deleteRowsOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeDeleteRowsInput(input);
+        const approval = requestWriteApproval(server, ctx, 'delete_rows', input);
+        if (approval) return approval;
         const metadata = await validateDmlMetadata(mysql, normalized.target.schema, normalized.target.table, [], { operation: 'delete' });
         const statementInput = {
           target: normalized.target,

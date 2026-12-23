@@ -13,6 +13,7 @@ import {
   MAX_DML_ROWS,
   MAX_DML_STRING_LENGTH,
 } from '../../src/tools/dml-input.js';
+import { approveWrite } from '../approve-write.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -105,6 +106,7 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
   let requestId = 0;
 
   clientTransport.onmessage = (message) => {
+    if (approveWrite(clientTransport, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       const response = message as JsonRpcResponse;
       pending.get(response.id)?.(response);
@@ -124,7 +126,7 @@ async function connect(application: ReturnType<typeof createMcpApplication>) {
 
   await request('initialize', {
     protocolVersion: LATEST_PROTOCOL_VERSION,
-    capabilities: {},
+    capabilities: { elicitation: { form: {} } },
     clientInfo: { name: 'insert-rows-unit-test', version: '1.0.0' },
   });
   await clientTransport.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);

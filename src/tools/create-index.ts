@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateCreateIndexMetadata } from '../db/metadata.js';
 import { createCreateIndexStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import { createIndexInputJsonSchema, normalizeCreateIndexInput, type CreateIndexInput } from './create-index-input.js';
 
@@ -67,14 +68,16 @@ export function registerCreateIndexTool(server: McpServer, mysql: ConnectionLaye
     'create_index',
     {
       title: 'Create a bounded MySQL index',
-      description: 'Creates one validated non-unique B-tree index. The operation is non-idempotent, audited, and requires DDL opt-in.',
+      description: 'Creates one validated non-unique B-tree index. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeCreateIndexInput(input);
+        const approval = requestWriteApproval(server, ctx, 'create_index', input);
+        if (approval) return approval;
         await validateCreateIndexMetadata(mysql, normalized.schema, normalized.table, normalized.index, normalized.columns);
         const [result, operationId] = await mysql.ddl.executeCreateIndexWithOperationId(createCreateIndexStatement(normalized));
         const response: CreateIndexResult = {

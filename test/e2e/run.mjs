@@ -302,7 +302,10 @@ function createStdioClient(profile, environment) {
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params })}\n`);
     const line = await nextLine(method === 'tools/call' ? params.name : method);
     try {
-      return JSON.parse(line);
+      const reply = JSON.parse(line);
+      if (reply.method !== 'elicitation/create') return reply;
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: reply.id, result: { action: 'accept', content: { approve: true } } }) + '\n');
+      return JSON.parse(await nextLine(params.name));
     } catch {
       throw failure();
     }
@@ -331,7 +334,7 @@ function createStdioClient(profile, environment) {
       result(
         await request('initialize', {
           protocolVersion: '2025-06-18',
-          capabilities: {},
+          capabilities: { elicitation: { form: {} } },
           clientInfo: { name: 'mysql-mcp-e2e', version: '1.0.0' },
         }),
       );
@@ -556,7 +559,7 @@ export class E2eHarness {
       this.#clients.set(profile, client);
       this.#cleanup.defer(() => client.close());
       await client.initialize();
-      this.#assertTools(profile, await client.listTools());
+      this.#assertTools(await client.listTools());
       await client.callTool('list_accessible_schemas', {});
     }
 
@@ -611,10 +614,10 @@ export class E2eHarness {
     this.#cleanup.defer(() => connection.query(`DROP USER IF EXISTS '${user}'@'%'`));
   }
 
-  #assertTools(profile, tools) {
+  #assertTools(tools) {
     if (!tools.includes('list_accessible_schemas')) throw failure();
     const migrationEnabled = migrationToolNames.every((name) => tools.includes(name));
-    if (migrationAdministrationEnabled(profile) !== migrationEnabled) throw failure();
+    if (!migrationEnabled || !tools.includes('execute_sql')) throw failure();
   }
 }
 

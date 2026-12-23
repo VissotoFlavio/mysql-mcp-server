@@ -11,6 +11,7 @@ import {
   type DmlStatement,
   wasDmlSubmitted,
 } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   MAX_DML_COLUMNS,
@@ -253,15 +254,17 @@ export function registerInsertRowsTool(server: McpServer, mysql: ConnectionLayer
     {
       title: 'Insert rows into a MySQL table',
       description:
-        'Inserts bounded rows into one validated MySQL base table using one prepared statement. The operation is audited and requires DML opt-in.',
+        'Inserts bounded rows into one validated MySQL base table using one prepared statement. The operation is audited and requires user approval.',
       inputSchema: insertRowsInputSchema,
       outputSchema: insertRowsOutputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       let normalized: DmlInsertInput;
       try {
         normalized = normalizeDmlInsertInput(input);
+        const approval = requestWriteApproval(server, ctx, 'insert_rows', input);
+        if (approval) return approval;
         await validateDmlMetadata(mysql, normalized.target.schema, normalized.target.table, normalized.columns, { operation: 'insert' });
         const statement: DmlStatement = createAuditedDmlStatement('insert', normalized);
         const [result, , operationId] = await mysql.dml.executeDmlWithOperationId<ResultSetHeader>(statement);

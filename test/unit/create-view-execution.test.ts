@@ -4,6 +4,7 @@ import test from 'node:test';
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -43,6 +44,7 @@ test('create_view is DDL-gated, preflights only metadata, emits canonical SQL, a
   const pending = new Map<number, (response: Response) => void>();
   let id = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as Response);
       pending.delete(message.id);
@@ -57,7 +59,11 @@ test('create_view is DDL-gated, preflights only metadata, emits canonical SQL, a
   try {
     await application.server.connect(server);
     await client.start();
-    await request('initialize', { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    await request('initialize', {
+      protocolVersion: LATEST_PROTOCOL_VERSION,
+      capabilities: { elicitation: { form: {} } },
+      clientInfo: { name: 'test', version: '1' },
+    });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
     const listed = (await request('tools/list', {})).result?.tools as readonly { name: string }[];
     assert.ok(listed.some(({ name }) => name === 'create_view'));
@@ -118,6 +124,7 @@ test('rejects unsafe metadata and returns one sanitized indeterminate execution 
     const pending = new Map<number, (response: Response) => void>();
     let id = 0;
     client.onmessage = (message) => {
+      if (approveWrite(client, message)) return;
       if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
         pending.get(message.id)?.(message as Response);
         pending.delete(message.id);
@@ -132,7 +139,11 @@ test('rejects unsafe metadata and returns one sanitized indeterminate execution 
     try {
       await application.server.connect(server);
       await client.start();
-      await request('initialize', { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+      await request('initialize', {
+        protocolVersion: LATEST_PROTOCOL_VERSION,
+        capabilities: { elicitation: { form: {} } },
+        clientInfo: { name: 'test', version: '1' },
+      });
       await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
       const response = await request('tools/call', {
         name: 'create_view',

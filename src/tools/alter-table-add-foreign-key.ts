@@ -3,6 +3,7 @@ import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/se
 import { toSafeDdlOutcome } from '../db/ddl-audit.js';
 import { validateAlterTableAddForeignKeyMetadata } from '../db/metadata.js';
 import { createAlterTableAddForeignKeyStatement, type ConnectionLayerBundle, wasDdlSubmitted } from '../db/pool.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   alterTableAddForeignKeyInputJsonSchema,
@@ -77,14 +78,16 @@ export function registerAlterTableAddForeignKeyTool(server: McpServer, mysql: Co
     {
       title: 'Add one controlled MySQL foreign key',
       description:
-        'Adds one validated intra-schema foreign key between existing InnoDB base tables. The operation is non-idempotent, audited, and requires DDL opt-in.',
+        'Adds one validated intra-schema foreign key between existing InnoDB base tables. The operation is non-idempotent, audited, and requires user approval.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       try {
         const normalized = normalizeAlterTableAddForeignKeyInput(input);
+        const approval = requestWriteApproval(server, ctx, 'alter_table_add_foreign_key', input);
+        if (approval) return approval;
         await validateAlterTableAddForeignKeyMetadata(mysql, normalized);
         const [result, operationId] = await mysql.ddl.executeAlterTableAddForeignKeyWithOperationId(
           createAlterTableAddForeignKeyStatement(normalized),

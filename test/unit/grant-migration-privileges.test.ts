@@ -12,6 +12,7 @@ import {
   normalizeGrantMigrationPrivilegesInput,
   type GrantMigrationPrivilegesInput,
 } from '../../src/tools/grant-migration-privileges-input.js';
+import { approveWrite } from '../approve-write.js';
 
 import { validEnvironment } from './fixtures.js';
 
@@ -95,6 +96,7 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
   const pending = new Map<number, (response: Response) => void>();
   let requestId = 0;
   client.onmessage = (message) => {
+    if (approveWrite(client, message)) return;
     if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
       pending.get(message.id)?.(message as Response);
       pending.delete(message.id);
@@ -108,7 +110,11 @@ async function connectedApplication(options: ConnectedApplicationOptions = {}) {
   };
   await application.server.connect(server);
   await client.start();
-  await request('initialize', { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'grant-test', version: '1' } });
+  await request('initialize', {
+    protocolVersion: LATEST_PROTOCOL_VERSION,
+    capabilities: { elicitation: { form: {} } },
+    clientInfo: { name: 'grant-test', version: '1' },
+  });
   await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
   return {
     application,

@@ -95,6 +95,16 @@ export async function runDmlScenarios(harness) {
   if (deleted.operation !== 'delete' || deleted.affectedRows !== 1 || typeof deleted.operationId !== 'string') throw fail();
   if ((await rowCount(reader, target.table, 1)) !== 0) throw fail();
 
+  const table = target.table;
+  const added = payload(await writer.callTool('execute_sql', { sql: 'INSERT INTO ' + table + " (record_id, label) VALUES (2, 'sample')" }));
+  if (added.affectedRows !== 1) throw fail();
+  const changed = payload(await writer.callTool('execute_sql', { sql: 'UPDATE ' + table + " SET label = 'a;b'" }));
+  if (changed.affectedRows !== 1) throw fail();
+  rejected(await writer.callTool('execute_sql', { sql: 'DELETE FROM ' + table + '; SELECT 1' }));
+  if ((await rowCount(reader, table, 2)) !== 1) throw fail();
+  const removed = payload(await writer.callTool('execute_sql', { sql: 'DELETE FROM ' + table }));
+  if (removed.affectedRows !== 1 || (await rowCount(reader, table, 2)) !== 0) throw fail();
+
   rejected(await writer.callTool('update_rows', { ...target, values: {}, filters: [], limit: 1, reason: 'controlled reject' }));
   auditedOperations(await writer.waitForAuditEvents('dml_attempt', 8), [
     inserted.operationId,

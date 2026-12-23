@@ -30,7 +30,7 @@ export interface CreateAppendOnlyTriggerInput {
   readonly source: MigrationTriggerTable;
   readonly destination: MigrationTriggerTable;
   readonly mappings: readonly MigrationTriggerMapping[];
-  readonly confirmation: string;
+  readonly confirmation?: string;
 }
 
 export class CreateAppendOnlyTriggerInputValidationError extends Error {
@@ -102,7 +102,6 @@ function normalizeMappings(value: unknown, event: MigrationTriggerEvent): readon
 export function normalizeCreateAppendOnlyTriggerInput(value: unknown): CreateAppendOnlyTriggerInput {
   if (
     !record(value) ||
-    Object.keys(value).length !== 7 ||
     Object.keys(value).some((key) => !['trigger', 'timing', 'event', 'source', 'destination', 'mappings', 'confirmation'].includes(key))
   )
     fail();
@@ -113,11 +112,12 @@ export function normalizeCreateAppendOnlyTriggerInput(value: unknown): CreateApp
   }
   const confirmation = value.confirmation;
   if (
-    typeof confirmation !== 'string' ||
-    confirmation.length === 0 ||
-    confirmation.length > MAX_MIGRATION_TRIGGER_CONFIRMATION_LENGTH ||
-    confirmation.includes('\0') ||
-    /[\r\n]/u.test(confirmation)
+    confirmation !== undefined &&
+    (typeof confirmation !== 'string' ||
+      confirmation.length === 0 ||
+      confirmation.length > MAX_MIGRATION_TRIGGER_CONFIRMATION_LENGTH ||
+      confirmation.includes('\0') ||
+      /[\r\n]/u.test(confirmation))
   )
     fail();
   const event = enumValue<MigrationTriggerEvent>(value.event, EVENT);
@@ -145,7 +145,7 @@ export function createAppendOnlyTriggerInputJsonSchema(): Record<string, unknown
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['trigger', 'timing', 'event', 'source', 'destination', 'mappings', 'confirmation'],
+    required: ['trigger', 'timing', 'event', 'source', 'destination', 'mappings'],
     properties: {
       trigger: { type: 'string', minLength: 1, maxLength: MAX_MIGRATION_TRIGGER_IDENTIFIER_LENGTH, pattern: IDENTIFIER.source },
       timing: { type: 'string', enum: ['BEFORE', 'AFTER'] },

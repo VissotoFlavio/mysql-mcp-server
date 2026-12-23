@@ -5,7 +5,6 @@ import { migrationGrantTarget, validateMigrationGrantPrincipal, validateMigratio
 import { readMigrationAdministrationEffectivePrincipal } from '../db/migration-principal-metadata.js';
 import { createGrantMigrationPrivilegesStatement, type ConnectionLayerBundle } from '../db/pool.js';
 import {
-  MigrationAdministrationCapabilityDisabledError,
   assertMigrationAdministrationConfirmation,
   createMigrationAdministrationAuditAttempt,
   toSafeMigrationAdministrationOutcome,
@@ -13,6 +12,7 @@ import {
   type MigrationAdministrationAuditWriter,
   type MigrationAdministrationConfig,
 } from '../migration-administration.js';
+import { requestWriteApproval } from '../write-approval.js';
 
 import {
   grantMigrationPrivilegesInputJsonSchema,
@@ -170,7 +170,7 @@ function errorResult(error: unknown) {
   return { content: [{ type: 'text' as const, text: outcome.message }], structuredContent, isError: true };
 }
 
-/** Registers the opt-in, schema-, table-, or column-scoped structured GRANT tool. */
+/** Registers the  schema-, table-, or column-scoped structured GRANT tool. */
 export function registerGrantMigrationPrivilegesTool(
   server: McpServer,
   mysql: ConnectionLayerBundle,
@@ -186,13 +186,15 @@ export function registerGrantMigrationPrivilegesTool(
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => {
+    async (input, ctx) => {
       let audit: ReturnType<typeof createMigrationAdministrationAuditAttempt> | undefined;
       try {
-        if (!options.configuration.enabled.grant_migration_privileges) throw new MigrationAdministrationCapabilityDisabledError();
         const normalized = normalizeGrantMigrationPrivilegesInput(input);
+        const approval = requestWriteApproval(server, ctx, 'grant_migration_privileges', input);
+        if (approval) return approval;
         const target = migrationGrantTarget(normalized);
-        assertMigrationAdministrationConfirmation('grant_migration_privileges', target, normalized.confirmation);
+        if (normalized.confirmation !== undefined)
+          assertMigrationAdministrationConfirmation('grant_migration_privileges', target, normalized.confirmation);
         const effectivePrincipal = await readMigrationAdministrationEffectivePrincipal(mysql);
         audit = createMigrationAdministrationAuditAttempt(
           { operation: 'grant_migration_privileges', effectivePrincipal, target },

@@ -6,6 +6,7 @@ import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotoco
 import { binaryLogTrustTransitionTarget } from '../../src/db/binary-log-trust-metadata.js';
 import { createMigrationAdministrationConfirmation } from '../../src/migration-administration.js';
 import { createMcpApplication } from '../../src/server.js';
+import { approveWrite } from '../approve-write.js';
 
 const confirmationRequired = 'isolated-binary-log-trust-transition-restore';
 const enabled =
@@ -58,6 +59,7 @@ test(
     let originalEnabled: boolean | undefined;
     let restoreRequired = false;
     client.onmessage = (message) => {
+      if (approveWrite(client, message)) return;
       if (typeof message === 'object' && message !== null && 'id' in message && typeof message.id === 'number') {
         pending.get(message.id)?.(message as JsonRpcResponse);
         pending.delete(message.id);
@@ -75,7 +77,7 @@ test(
       await client.start();
       await request('initialize', {
         protocolVersion: LATEST_PROTOCOL_VERSION,
-        capabilities: {},
+        capabilities: { elicitation: { form: {} } },
         clientInfo: { name: 'binary-log-trust-integration', version: '1' },
       });
       await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
