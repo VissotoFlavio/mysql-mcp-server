@@ -60,8 +60,9 @@ version for releases, e.g. `release/1.2.0`. Reserve backports for automation.
 
 ## Database safety boundaries
 
-- Require one interactive user approval for every mutation and every
-  `execute_sql` call. Allow one arbitrary statement per approved call only
+- Ask for interactive approval by default for every mutation and every
+  `execute_sql` call. Honor explicit remembered consent only in the same
+  identified context window. Allow one arbitrary statement per call only
   through `execute_sql`. Keep connection settings outside tool inputs.
 - Preserve structured tool validation, bounded input and output, sanitized
   audit and no automatic retry for uncertain outcomes.
