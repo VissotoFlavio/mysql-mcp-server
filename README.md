@@ -8,7 +8,7 @@ MySQL MCP server with read-only discovery, structured tools and interactive exec
 
 Use `execute_sql` with `{ sql }` to run one statement, including an unfiltered UPDATE or DELETE. The configured MySQL account determines access. **Any operation the account can perform may be requested**, including irreversible changes and privilege management.
 
-Each call to `execute_sql` and each structured mutation requires one interactive approval through a trusted MCP client with form elicitation. Review the full request before accepting. Never put credentials in SQL. Dedicated discovery, read-only queries, previews and inspection require no approval. See [configuration](docs/configuration.md#interactive-approval) for compatibility and migration details.
+By default each `execute_sql` call and structured mutation asks for approval. In a trusted client that identifies the current context window, you can also check **Don’t ask again in this context window** to allow all subsequent SQL and writes in that window, including destructive operations. Review the full request before accepting. Never put credentials in SQL. Dedicated discovery, read-only queries, previews and inspection require no approval. See [configuration](docs/configuration.md#interactive-approval) for compatibility and migration details.
 
 Structured tools accept these inputs:
 
@@ -40,7 +40,7 @@ See [configuration](docs/configuration.md), [Codex setup](docs/clients/codex.md)
 ## Operating a mutation
 
 1. Discover and inspect the exact target with the read-only tools.
-2. Submit the SQL or structured request and approve the exact operation in your client.
+2. Submit the SQL or structured request and review the approval scope when prompted.
 3. Verify the resulting state with read-only discovery.
 4. For `MYSQL_*_OUTCOME_UNKNOWN`, verify state before any new request. Do not retry automatically.
 

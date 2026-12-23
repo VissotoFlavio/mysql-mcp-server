@@ -79,7 +79,7 @@ export function registerExecuteSqlTool(server: McpServer, mysql: ConnectionLayer
     {
       title: 'Run one MySQL statement with user approval',
       description:
-        'Run one SQL statement verbatim, including UPDATE or DELETE without WHERE or LIMIT. Requires interactive approval, even for reads. Uses an isolated session. Never include credentials.',
+        'Run one SQL statement verbatim, including UPDATE or DELETE without WHERE or LIMIT. Asks even for reads unless the user approved this context window. Uses an isolated session. Never include credentials.',
       inputSchema,
       outputSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },

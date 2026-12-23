@@ -9,7 +9,7 @@ import { requestWriteApproval } from '../../src/write-approval.js';
 
 import { validEnvironment } from './fixtures.js';
 
-async function run(sql: string, action: string, fail = false) {
+async function run(sql: string, action: string, fail = false, contexts: Record<string, unknown>[] = [{}]) {
   const prompts: unknown[] = [];
   const calls: string[] = [];
   let destroyed = 0;
@@ -63,7 +63,15 @@ async function run(sql: string, action: string, fail = false) {
               .send({
                 jsonrpc: '2.0',
                 id: message.id,
-                result: action === 'accept' || action === 'false' ? { action: 'accept', content: { approve: action === 'accept' } } : { action },
+                result: ['accept', 'false', 'remember', 'unchecked'].includes(action)
+                  ? {
+                      action: 'accept',
+                      content: {
+                        approve: ['accept', 'remember'].includes(action),
+                        ...(['remember', 'unchecked'].includes(action) ? { remember: true } : {}),
+                      },
+                    }
+                  : { action },
               })
               .catch(reject);
           } else if ('id' in message && message.id === id) resolve(message);
@@ -76,12 +84,41 @@ async function run(sql: string, action: string, fail = false) {
       clientInfo: { name: 'test', version: '1' },
     });
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} } as never);
-    const result = await send(2, 'tools/call', { name: 'execute_sql', arguments: { sql } });
+    let result: unknown;
+    for (const [index, meta] of contexts.entries()) {
+      result = await send(index + 2, 'tools/call', { name: 'execute_sql', arguments: { sql: index === 0 ? sql : 'SELECT 1' }, _meta: meta });
+    }
     return { calls, prompts, destroyed, response: JSON.stringify(result) };
   } finally {
     await app.close();
   }
 }
+
+const windowMeta = { sessionId: 'session', threadId: 'thread', windowId: 'window' };
+
+test('defaults to one prompt per call and remembers consent only for the same active window', async () => {
+  const contexts = [windowMeta, { ...windowMeta, callId: 'other' }];
+  const once = await run('CREATE TABLE demo (id INT)', 'accept', false, contexts);
+  assert.equal(once.prompts.length, 2);
+  assert.match(JSON.stringify(once.prompts[0]), /"remember":\{[^}]*"default":false/u);
+  const remembered = await run('CREATE TABLE demo (id INT)', 'remember', false, contexts);
+  assert.equal(remembered.prompts.length, 1);
+  assert.deepEqual(remembered.calls, ['CREATE TABLE demo (id INT)', 'SELECT 1']);
+  const unchecked = await run('DELETE FROM demo', 'unchecked', false, contexts);
+  assert.equal(unchecked.prompts.length, 2);
+  assert.deepEqual(unchecked.calls, []);
+});
+
+test('asks again after window, thread or session change and never trusts missing window identity', async () => {
+  for (const key of Object.keys(windowMeta)) {
+    const changed = { ...windowMeta, [key]: 'new' };
+    const result = await run('SELECT 1', 'remember', false, [windowMeta, changed, windowMeta]);
+    assert.equal(result.prompts.length, 3);
+  }
+  const missing = await run('SELECT 1', 'remember', false, [{}, {}, { ...windowMeta, windowId: ' ' }]);
+  assert.equal(missing.prompts.length, 3);
+  assert.doesNotMatch(JSON.stringify(missing.prompts), /"remember"/u);
+});
 
 test('executes unfiltered writes verbatim after one approval and discards session state', async () => {
   for (const sql of ["UPDATE demo SET label = 'a;b'", 'DELETE FROM demo']) {
@@ -134,4 +171,39 @@ test('rejects forged, changed and replayed approvals', () => {
   assert.ok(second && 'requestState' in second && typeof second.requestState === 'string');
   assert.equal(ask('original', second.requestState), undefined);
   assert.ok(ask('original', second.requestState));
+});
+
+test('window consent spans tools but cannot cross servers, survive disconnect or authorize stale responses', async () => {
+  const app = createMcpApplication({ environment: validEnvironment(), driver: { createPool: () => ({ async end() {} }) as never } });
+  const other = {} as McpServer;
+  const ask = (server: McpServer, name: string, state?: string, meta = windowMeta) =>
+    requestWriteApproval(
+      server,
+      {
+        mcpReq: {
+          _meta: meta,
+          requestState: () => state,
+          inputResponses: state ? { approval: { action: 'accept', content: { approve: true, remember: true } } } : undefined,
+        },
+      } as unknown as ServerContext,
+      name,
+      {},
+    );
+  try {
+    const server = app.server;
+    const stale = ask(server, 'execute_sql');
+    assert.ok(stale && 'requestState' in stale && typeof stale.requestState === 'string');
+    const rejected = ask(server, 'execute_sql', stale.requestState, { ...windowMeta, windowId: 'another' });
+    assert.ok(rejected && 'isError' in rejected && rejected.isError);
+    const prompt = ask(server, 'execute_sql');
+    assert.ok(prompt && 'requestState' in prompt && typeof prompt.requestState === 'string');
+    assert.equal(ask(server, 'execute_sql', prompt.requestState), undefined);
+    assert.ok(ask(server, 'execute_sql', prompt.requestState));
+    assert.equal(ask(server, 'create_table'), undefined);
+    assert.ok(ask(other, 'create_table'));
+    server.server.onclose?.();
+    assert.ok(ask(server, 'create_table'));
+  } finally {
+    await app.close();
+  }
 });

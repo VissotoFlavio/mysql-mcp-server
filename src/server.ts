@@ -48,6 +48,7 @@ import { registerRenameTableTool } from './tools/rename-table.js';
 import { registerRevokeMigrationPrivilegesTool } from './tools/revoke-migration-privileges.js';
 import { registerTruncateTableTool } from './tools/truncate-table.js';
 import { registerUpdateRowsTool } from './tools/update-rows.js';
+import { clearWriteApprovals } from './write-approval.js';
 
 const packageMetadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
   version: string;
@@ -99,6 +100,8 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   const migrationAdministration = loadMigrationAdministrationConfig(environment);
   const mysql = createConnectionLayer({ ...options, environment });
   const server = new McpServer(SERVER_INFO);
+  server.server.onclose = () => clearWriteApprovals(server);
+  server.server.oninitialized = () => clearWriteApprovals(server);
   registerDiscoveryTools(server, mysql);
   registerDescribeTableTool(server, mysql);
   registerReadOnlyQueryTool(server, mysql);

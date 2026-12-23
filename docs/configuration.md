@@ -79,7 +79,11 @@ There are no `MYSQL_DML_ENABLED`, `MYSQL_DDL_ENABLED`, destructive-operation fla
 
 Use a trusted client that supports MCP form elicitation and presents each request to the user. The server relies on the client to collect the human decision. Automatic form acceptance gives the caller all privileges of the configured account. Use a read-only MySQL account to enforce read-only access.
 
-Each structured write and each `execute_sql` call asks once. The form displays the tool name and exact arguments. Approval expires after two minutes, applies to one request and cannot be reused. A missing capability, cancellation, refusal or unchecked approval prevents execution. Existing read-only and preview tools do not ask.
+By default each structured write and each `execute_sql` call asks for approval. The form shows the operation and arguments. Each pending form expires after two minutes and its response can only be used once. Declining, cancelling or leaving **Approve this operation** unchecked prevents execution. Dedicated read-only and preview tools do not ask.
+
+Optionally check **Don’t ask again in this context window** alongside approval. This allows all subsequent SQL and structured writes in the same window, including destructive statements, grants and other administrative changes. It can span multiple prompts within that window. To resume per-call approval early, disconnect and restart the MCP server. Client-side permission dialogs are independent.
+
+The server uses trusted client metadata (`_meta.sessionId`, `_meta.threadId`, `_meta.windowId`) to identify the active context. It keeps consent in memory and clears it on disconnect, initialization or when another approval-checked call changes or loses that identity. The client must change the window ID when replacing the context. Without all three identifiers the form only offers single-use approval. Without form support writes cannot proceed.
 
 ### Free-form SQL
 
@@ -154,7 +158,7 @@ Audit records contain only hashes and target kind; they never contain passwords,
 
 Grant only the MySQL privileges appropriate for the account and target schemas. `create_migration_principal` requires a separately configured administrative connection with `CREATE USER` and read access to the exact account metadata in `mysql.user`. `grant_migration_privileges` and `revoke_migration_privileges` require the MySQL privileges needed to make the requested change, plus read access to the exact account metadata in `mysql.user` and target metadata in `information_schema`. `inspect_binary_log_trust` requires read access to the two global variables; `set_binary_log_trust` additionally requires the MySQL authority to set `log_bin_trust_function_creators` globally. `create_append_only_trigger` requires the MySQL privileges to create the requested trigger and read access to exact table, column and trigger metadata. Do not give that principal broader privileges than operationally required. Structured tools still validate identifiers, input bounds, target shape, and relevant metadata; they do not expose arbitrary SQL or dynamic connection settings.
 
-`DROP`, `TRUNCATE`, and other irreversible operations require interactive approval. They remain audited, never retry automatically after uncertain outcomes, and should be followed by read-only verification.
+`DROP`, `TRUNCATE`, and other irreversible operations require per-call or current-window approval. They remain audited, never retry automatically after uncertain outcomes, and should be followed by read-only verification.
 
 ## Integration tests
 
