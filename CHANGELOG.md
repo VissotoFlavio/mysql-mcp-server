@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.27.0 - 2026-12-30
+
 - [#287](https://github.com/VissotoFlavio/mysql-mcp-server/issues/287), [#288](https://github.com/VissotoFlavio/mysql-mcp-server/issues/288), [#289](https://github.com/VissotoFlavio/mysql-mcp-server/issues/289), [#290](https://github.com/VissotoFlavio/mysql-mcp-server/issues/290) and [#291](https://github.com/VissotoFlavio/mysql-mcp-server/issues/291) add read-only snapshots of server health, table sizes, InnoDB lock waits, active queries and selected direct privileges.
 
 ## 0.26.0 - 2026-12-23
