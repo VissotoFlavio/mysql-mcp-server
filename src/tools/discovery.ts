@@ -210,7 +210,7 @@ function hasExactProperties(value: unknown, keys: readonly string[]): value is R
   return Object.keys(item).length === keys.length && keys.every((key) => key in item);
 }
 
-function isIdentifier(value: unknown): value is string {
+export function isIdentifier(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 64 && !/[\p{Cc}\p{Cf}]/u.test(value);
 }
 
