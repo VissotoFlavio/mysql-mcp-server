@@ -390,6 +390,13 @@ export async function runMigrationAdministrationScenarios(harness) {
       ),
     );
     migrationOperationIds.push(createdTrigger.operationId);
+    const triggers = payload(await admin.callTool('list_triggers', { schema }));
+    if (
+      !triggers.metadata.some(
+        (item) => item.triggerName === trigger && item.tableName === source && item.actionTiming === timing && item.actionEvent === event,
+      )
+    )
+      throw fail();
 
     const bootstrap = await harness.connectBootstrap();
     try {
