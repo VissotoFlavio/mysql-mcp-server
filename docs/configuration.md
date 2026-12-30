@@ -105,6 +105,28 @@ Each tool runs one fixed SELECT with the configured timeout. No approval, SQL in
 
 List responses contain up to 50 `items` and a `hasMore` flag. Visibility depends on server instrumentation and the selected account. Performance Schema reads may require additional privileges. An empty list cannot prove absence of activity. Driver failures use the read-only query codes below. Missing, ambiguous or invalid metadata returns `MYSQL_DIAGNOSTIC_UNAVAILABLE`.
 
+## Performance and optimization
+
+Each tool makes a single read-only request under the configured timeout. No tool executes index changes, resets statistics or returns raw plans, SQL text, samples or bound values.
+
+### Query plans
+
+`analyze_query_performance` accepts the same `{ sql, parameters }` as `explain_read_only_query`, including the literal LIMIT policy below. It uses ordinary EXPLAIN and expects MySQL's traditional tabular format. Unsupported formats and plans above 100 steps fail closed. Use the existing EXPLAIN tool to inspect plan details separately.
+
+Each step has a one-based position, an estimated row count (possibly null) and findings for full table or index scans, no selected key on a table scan, filesort, temporary tables and estimates of at least 10,000 rows. A scan at or above that threshold gives HIGH risk, other findings give MEDIUM, and no findings give LOW. Recommendations are deduplicated across steps. Estimates apply per step and cannot be added to predict total work. A scan of a small table can be preferable to an index lookup.
+
+### Table indexes
+
+`analyze_table_indexes` accepts `{ schema, table }`. It reports primary key presence and returns up to 50 pairs of visible B-tree indexes, with `hasMore` for additional pairs. DUPLICATE requires equal column order, direction, prefix lengths and uniqueness. LEFT_PREFIX requires a shorter non-unique key matching the start of a longer key. Invisible, functional, non-B-tree and unordered indexes are excluded from pair comparisons. Review constraints, foreign keys and measured workload before considering removal.
+
+`recommend_table_indexes` accepts `{ schema, table, columns }` with 1–16 distinct exact column names in lookup order. It compares full-column B-tree left prefixes for equality lookups. A visible match returns COVERED, an invisible match returns REVIEW_INVISIBLE_INDEX, and unsupported types return REVIEW_COLUMN_TYPES. CONSIDER_BTREE returns candidate columns for manual review. Check alternative column orders, selectivity, maximum key bytes, write costs and EXPLAIN before deciding. This check does not predict optimizer choices or ordering for sorted results.
+
+Both tools read metadata visible to the account for one base table. They require MySQL 8 index visibility metadata and reject incomplete or inconsistent catalogs, including more than 2,048 combined column and key-part rows. Missing or inaccessible tables and unknown columns return a sanitized diagnostic.
+
+### Statement cost
+
+`inspect_expensive_queries` accepts `{}`. It requires read access to `performance_schema.events_statements_summary_by_digest`. It ranks up to 20 non-null statement fingerprints in the current default schema by cumulative wait time. The results include execution count, total, mean and maximum wait in whole milliseconds (truncated), rows examined, executions without an index and temporary disk tables. The fingerprint identifies a normalized statement group. This includes writes as well as reads. Counters reflect the available instrumentation window since collection or reset. High totals can reflect frequent short calls. An empty list can also mean instrumentation is unavailable.
+
 ## Bounded read-only query contract
 
 `execute_read_only_query` and `explain_read_only_query` accept one policy-approved `SELECT` (including a safe CTE) and driver-bound JSON scalar parameters. Queries that read a table, view, CTE, or other data source require a literal `LIMIT` from `0` through `100`, including `LIMIT offset, count` and `LIMIT count OFFSET offset`. A source-free single-row projection such as `SELECT 1 AS probe` is also accepted without `LIMIT`; it cannot produce more than one row. The server rejects multi-statements, mutation statements, locking reads, unsafe nested statements, non-literal limits, and result sets above the response byte limit.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.28.0 - 2026-12-30
+
+- [#296](https://github.com/VissotoFlavio/mysql-mcp-server/issues/296) adds read-only EXPLAIN analysis with per-step findings and recommendations.
+- [#297](https://github.com/VissotoFlavio/mysql-mcp-server/issues/297) and [#298](https://github.com/VissotoFlavio/mysql-mcp-server/issues/298) add duplicate and prefix index analysis and ordered lookup coverage recommendations.
+- [#299](https://github.com/VissotoFlavio/mysql-mcp-server/issues/299) ranks statement fingerprints by cumulative latency without returning SQL text.
+
 ## 0.27.0 - 2026-12-30
 
 - [#287](https://github.com/VissotoFlavio/mysql-mcp-server/issues/287), [#288](https://github.com/VissotoFlavio/mysql-mcp-server/issues/288), [#289](https://github.com/VissotoFlavio/mysql-mcp-server/issues/289), [#290](https://github.com/VissotoFlavio/mysql-mcp-server/issues/290) and [#291](https://github.com/VissotoFlavio/mysql-mcp-server/issues/291) add read-only snapshots of server health, table sizes, InnoDB lock waits, active queries and selected direct privileges.

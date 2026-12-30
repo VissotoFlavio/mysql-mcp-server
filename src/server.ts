@@ -44,6 +44,7 @@ import { registerExecuteSqlTool } from './tools/execute-sql.js';
 import { registerExplainQueryTool } from './tools/explain.js';
 import { registerGrantMigrationPrivilegesTool } from './tools/grant-migration-privileges.js';
 import { registerInsertRowsTool } from './tools/insert-rows.js';
+import { registerPerformanceTools } from './tools/performance.js';
 import { registerReadOnlyQueryTool } from './tools/query.js';
 import { registerRenameTableTool } from './tools/rename-table.js';
 import { registerRevokeMigrationPrivilegesTool } from './tools/revoke-migration-privileges.js';
@@ -106,6 +107,7 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   registerDiscoveryTools(server, mysql);
   registerDescribeTableTool(server, mysql);
   registerDiagnosticTools(server, mysql);
+  registerPerformanceTools(server, mysql);
   registerReadOnlyQueryTool(server, mysql);
   registerExplainQueryTool(server, mysql);
   registerExecuteSqlTool(server, mysql);
