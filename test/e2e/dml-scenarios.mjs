@@ -64,6 +64,20 @@ export async function runDmlScenarios(harness) {
   if (inserted.operation !== 'insert' || inserted.affectedRows !== 1 || typeof inserted.operationId !== 'string') throw fail();
   if ((await rowCount(reader, target.table, 1)) !== 1) throw fail();
 
+  for (const tool of ['get_approval_status', 'revoke_approval']) {
+    const status = payload(await writer.callTool(tool, {}));
+    if (!Array.isArray(status.rememberedScopes) || status.rememberedScopes.length) throw fail();
+  }
+  const upserted = payload(
+    await writer.callTool('upsert_rows', {
+      ...target,
+      rows: [{ record_id: 1, label: 'replacement' }],
+      updateColumns: ['label'],
+      reason: 'controlled upsert',
+    }),
+  );
+  if (upserted.operation !== 'upsert' || upserted.affectedRows !== 2 || typeof upserted.operationId !== 'string') throw fail();
+
   const updateInput = {
     ...target,
     values: { label: 'updated' },
@@ -72,7 +86,13 @@ export async function runDmlScenarios(harness) {
     reason: 'controlled update',
   };
   const previewUpdate = payload(await writer.callTool('preview_update_rows', updateInput));
-  if (previewUpdate.operation !== 'update' || previewUpdate.matchedRows !== 1) throw fail();
+  if (
+    previewUpdate.operation !== 'update' ||
+    previewUpdate.matchedRows !== 1 ||
+    previewUpdate.countIsExact !== true ||
+    previewUpdate.hasMoreMatches !== false
+  )
+    throw fail();
   const updated = payload(await writer.callTool('update_rows', updateInput));
   if (updated.operation !== 'update' || updated.matchedRows !== 1 || updated.affectedRows !== 1 || typeof updated.operationId !== 'string')
     throw fail();
@@ -106,8 +126,9 @@ export async function runDmlScenarios(harness) {
   if (removed.affectedRows !== 1 || (await rowCount(reader, table, 2)) !== 0) throw fail();
 
   rejected(await writer.callTool('update_rows', { ...target, values: {}, filters: [], limit: 1, reason: 'controlled reject' }));
-  auditedOperations(await writer.waitForAuditEvents('dml_attempt', 8), [
+  auditedOperations(await writer.waitForAuditEvents('dml_attempt', 10), [
     inserted.operationId,
+    upserted.operationId,
     updated.operationId,
     noMatch.operationId,
     deleted.operationId,

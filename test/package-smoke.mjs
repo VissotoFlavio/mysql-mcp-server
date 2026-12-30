@@ -11,6 +11,12 @@ import { fileURLToPath } from 'node:url';
 const repositoryRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const npmExecutable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const requiredTools = [
+  'upsert_rows',
+  'alter_table_add_check_constraint',
+  'alter_table_drop_check_constraint',
+  'inspect_check_constraints',
+  'get_approval_status',
+  'revoke_approval',
   'search_database_objects',
   'get_schema_graph',
   'inspect_dependencies',

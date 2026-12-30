@@ -25,6 +25,7 @@ import { registerAlterTableDropForeignKeyTool } from './tools/alter-table-drop-f
 import { registerAlterTableModifyColumnTool } from './tools/alter-table-modify-column.js';
 import { registerAlterTableRenameColumnTool } from './tools/alter-table-rename-column.js';
 import { registerInspectBinaryLogTrustTool, registerSetBinaryLogTrustTool } from './tools/binary-log-trust.js';
+import { registerCheckConstraintTools } from './tools/check-constraints.js';
 import { registerCreateAppendOnlyTriggerTool } from './tools/create-append-only-trigger.js';
 import { registerCreateIndexTool } from './tools/create-index.js';
 import { registerCreateMigrationPrincipalTool } from './tools/create-migration-principal.js';
@@ -51,7 +52,7 @@ import { registerRenameTableTool } from './tools/rename-table.js';
 import { registerRevokeMigrationPrivilegesTool } from './tools/revoke-migration-privileges.js';
 import { registerTruncateTableTool } from './tools/truncate-table.js';
 import { registerUpdateRowsTool } from './tools/update-rows.js';
-import { clearWriteApprovals } from './write-approval.js';
+import { clearWriteApprovals, registerApprovalTools } from './write-approval.js';
 
 const packageMetadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
   version: string;
@@ -105,6 +106,8 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   const server = new McpServer(SERVER_INFO);
   server.server.onclose = () => clearWriteApprovals(server);
   server.server.oninitialized = () => clearWriteApprovals(server);
+  registerApprovalTools(server);
+  registerCheckConstraintTools(server, mysql);
   registerDiscoveryTools(server, mysql);
   registerAdvancedDiscovery(server, mysql);
   registerDescribeTableTool(server, mysql);
