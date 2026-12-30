@@ -62,7 +62,7 @@ export function output(properties: Row): StandardSchemaWithJSON<Row> {
   };
 }
 
-export async function inspect(mysql: ConnectionLayer, sql: string, project: (rows: Row[]) => Row, values: string[] = []) {
+export async function inspect(mysql: ConnectionLayer, sql: string, project: (rows: Row[]) => Row, values: (string | number)[] = []) {
   try {
     const [rows] = await mysql.query<RowDataPacket[]>({ sql, timeout: mysql.queryTimeoutMs }, values);
     if (!Array.isArray(rows)) invalid();

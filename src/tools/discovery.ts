@@ -15,14 +15,14 @@ import type { ConnectionLayer } from '../db/pool.js';
 
 const CURSOR_TTL_MS = 5 * 60 * 1000;
 const MAX_CURSORS = 2048;
-const CURSOR_PATTERN = '^[0-9a-f]{64}$';
+export const CURSOR_PATTERN = '^[0-9a-f]{64}$';
 
 type SchemasInput = Readonly<{ cursor?: string }>;
 type TablesInput = Readonly<{ schema: string; cursor?: string }>;
 type RelationsInput = Readonly<{ schema: string; table: string }>;
 type SchemaResult = Readonly<{ metadata: readonly SchemaMetadata[]; nextCursor: string | null }>;
 type TableResult = Readonly<{ metadata: readonly TableMetadata[]; nextCursor: string | null }>;
-type CursorKind = 'schemas' | 'tables';
+type CursorKind = 'schemas' | 'tables' | 'objects';
 type CursorState = Readonly<{ kind: CursorKind; schema?: string; after: string; expiresAt: number }>;
 
 const cursors = new Map<string, CursorState>();
@@ -357,7 +357,7 @@ function metadataResult<T extends object>(metadata: readonly T[], nextCursor: st
   return { content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }], structuredContent };
 }
 
-function consumeCursor(cursor: string | undefined, kind: CursorKind, schema?: string): string | undefined | null {
+export function consumeCursor(cursor: string | undefined, kind: CursorKind, schema?: string): string | undefined | null {
   if (cursor === undefined) return undefined;
   const now = Date.now();
   for (const [token, state] of cursors) if (state.expiresAt <= now) cursors.delete(token);
@@ -367,7 +367,7 @@ function consumeCursor(cursor: string | undefined, kind: CursorKind, schema?: st
   return state.after;
 }
 
-function issueCursor(kind: CursorKind, after: string, schema?: string): string {
+export function issueCursor(kind: CursorKind, after: string, schema?: string): string {
   const now = Date.now();
   for (const [token, state] of cursors) if (state.expiresAt <= now) cursors.delete(token);
   if (cursors.size >= MAX_CURSORS) throw new Error('Cursor capacity is exhausted.');
