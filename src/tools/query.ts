@@ -44,7 +44,7 @@ class QueryResponseLimitError extends Error {
   }
 }
 
-const queryInputSchema: StandardSchemaWithJSON<QueryInput> = {
+export const queryInputSchema: StandardSchemaWithJSON<QueryInput> = {
   '~standard': {
     version: 1,
     vendor: 'mysql-mcp-server',
@@ -276,7 +276,7 @@ function serializeQueryResult(result: QueryResult): string {
   return serialized;
 }
 
-function errorResult(error: QueryError) {
+export function errorResult(error: QueryError) {
   return {
     content: [{ type: 'text' as const, text: error.message }],
     structuredContent: error,
@@ -291,7 +291,7 @@ function queryResult(result: QueryResult, serialized: string) {
   };
 }
 
-function queryError(error: unknown): QueryError {
+export function queryError(error: unknown): QueryError {
   if (error instanceof SqlPolicyError) {
     if (error.code === 'MYSQL_QUERY_LIMIT_REQUIRED') {
       return {

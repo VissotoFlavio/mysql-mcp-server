@@ -149,6 +149,25 @@ export async function runReadOnlyScenarios(harness) {
     if (!Array.isArray(plan.columns) || !Array.isArray(plan.rows) || plan.rows.length === 0) throw scenarioFailure();
   });
 
+  await readOnlyStep('performance analysis', async () => {
+    const target = { schema: harness.fixtures.database, table: harness.fixtures.tables.records };
+    const plan = successPayload(
+      await reader.callTool('analyze_query_performance', {
+        sql: `SELECT record_id FROM \`${target.table}\` WHERE record_id = ? LIMIT 1`,
+        parameters: [1],
+      }),
+    );
+    if (!Array.isArray(plan.steps) || !plan.steps.length || !Array.isArray(plan.recommendations)) throw scenarioFailure();
+    const indexes = successPayload(await reader.callTool('analyze_table_indexes', target));
+    if (!indexes.hasPrimaryKey || indexes.indexCount !== 1) throw scenarioFailure();
+    const covered = successPayload(await reader.callTool('recommend_table_indexes', { ...target, columns: ['record_id'] }));
+    const candidate = successPayload(await reader.callTool('recommend_table_indexes', { ...target, columns: ['label'] }));
+    if (covered.action !== 'COVERED' || candidate.action !== 'CONSIDER_BTREE') throw scenarioFailure();
+    const admin = await harness.client(harness.fixtures.profiles.migrationAdmin);
+    const digests = successPayload(await admin.callTool('inspect_expensive_queries', {}));
+    if (!Array.isArray(digests.items) || digests.items.length > 20 || typeof digests.hasMore !== 'boolean') throw scenarioFailure();
+  });
+
   await readOnlyStep('write rejection', async () => {
     expectSanitizedError(
       await reader.callTool('execute_read_only_query', {

@@ -1,39 +1,9 @@
-import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
-import type { RowDataPacket } from 'mysql2';
+import type { McpServer } from '@modelcontextprotocol/server';
 
-import { QueryTimeoutError, ReadOnlyQueryError, type ConnectionLayer } from '../db/pool.js';
+import type { ConnectionLayer } from '../db/pool.js';
 
+import { count, inspect, invalid, noArguments, nullable, numeric, optionalCount, output, shape, type Row } from './diagnostic-contract.js';
 import { relationsInputSchema } from './discovery.js';
-
-type Row = Record<string, unknown>;
-const emptySchema = () => ({ type: 'object', properties: {}, additionalProperties: false });
-const noArguments: StandardSchemaWithJSON<Record<string, never>> = {
-  '~standard': {
-    version: 1,
-    vendor: 'mysql-mcp-server',
-    validate(value) {
-      if (typeof value !== 'object' || !value || Array.isArray(value) || Reflect.ownKeys(value).length)
-        return { issues: [{ message: 'Expected an empty object.' }] };
-      return { value: {} as Record<string, never> };
-    },
-    jsonSchema: { input: emptySchema, output: emptySchema },
-  },
-};
-
-function invalid(): never {
-  throw new Error('Unavailable diagnostic metadata.');
-}
-
-function count(value: unknown): number {
-  if (typeof value !== 'number' && !(typeof value === 'string' && /^(0|[1-9][0-9]{0,15})$/u.test(value))) invalid();
-  const result = Number(value);
-  return Number.isSafeInteger(result) && result >= 0 ? result : invalid();
-}
-
-function optionalCount(value: unknown) {
-  return value === null ? null : count(value);
-}
-
 function single(rows: Row[]) {
   return rows.length === 1 && rows[0] ? rows[0] : invalid();
 }
@@ -147,36 +117,6 @@ function permissions(rows: Row[]) {
   }));
 }
 
-const numeric = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
-const nullable = { anyOf: [numeric, { type: 'null' }] };
-
-function shape(properties: Row) {
-  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
-}
-
-function output(properties: Row): StandardSchemaWithJSON<Row> {
-  const schema = () => shape(properties);
-  return {
-    '~standard': {
-      version: 1,
-      vendor: 'mysql-mcp-server',
-      validate(value) {
-        // The projections validate individual values before constructing these records.
-        if (
-          typeof value !== 'object' ||
-          !value ||
-          Array.isArray(value) ||
-          Object.keys(value).length !== Object.keys(properties).length ||
-          !Object.keys(properties).every((key) => Object.hasOwn(value, key))
-        )
-          return { issues: [{ message: 'Invalid diagnostic response.' }] };
-        return { value: value as Row };
-      },
-      jsonSchema: { input: schema, output: schema },
-    },
-  };
-}
-
 function listOutput(properties: Row) {
   return output({ items: { type: 'array', maxItems: 50, items: shape(properties) }, hasMore: { type: 'boolean' } });
 }
@@ -195,20 +135,6 @@ const outputs = {
   inspect_active_queries: listOutput({ threadId: numeric, stateSeconds: nullable, command: { enum: ['Query', 'Execute'] } }),
   inspect_permissions: listOutput({ scope: { enum: ['global', 'schema'] }, privilege: { enum: privileges } }),
 };
-
-async function inspect(mysql: ConnectionLayer, sql: string, project: (rows: Row[]) => Row, values: string[] = []) {
-  try {
-    const [rows] = await mysql.query<RowDataPacket[]>({ sql, timeout: mysql.queryTimeoutMs }, values);
-    if (!Array.isArray(rows)) invalid();
-    const structuredContent = project(rows);
-    return { structuredContent, content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }] };
-  } catch (error) {
-    const code =
-      error instanceof ReadOnlyQueryError ? error.code : error instanceof QueryTimeoutError ? 'MYSQL_QUERY_TIMEOUT' : 'MYSQL_DIAGNOSTIC_UNAVAILABLE';
-    const message = 'Diagnostic unavailable. Check server support, visibility and permissions.';
-    return { isError: true, structuredContent: { code, message }, content: [{ type: 'text' as const, text: message }] };
-  }
-}
 
 export function registerDiagnosticTools(server: McpServer, mysql: ConnectionLayer) {
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };

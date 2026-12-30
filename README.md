@@ -33,6 +33,10 @@ Read-only discovery is bounded: schema and table listings use short-lived opaque
 
 Use `inspect_database_health` for a server snapshot, then correlate `inspect_locks` and `inspect_active_queries` by thread ID. Use `inspect_table_stats` for one table and `inspect_permissions` for selected direct grants. See [scope and visibility](docs/configuration.md#read-only-diagnostics).
 
+## Performance and optimization
+
+Start with `inspect_expensive_queries` to find statement fingerprints with the most cumulative latency. For a known bounded SELECT, use `analyze_query_performance` to review scan and sort estimates. Use `analyze_table_indexes` to compare existing keys and `recommend_table_indexes` to check an ordered lookup. All four tools are read-only. See [inputs, thresholds and limitations](docs/configuration.md#performance-and-optimization).
+
 ## Setup
 
 Run `mysql-mcp-server init-config` from an interactive terminal to create the per-user local profile at `~/.mysql-mcp-server/profiles.json` (the equivalent location below the Windows user profile on Windows). The wizard stores either a password environment-variable reference or, after a hidden prompt and confirmation, a locally protected password. It never connects to MySQL or changes database users, grants, schema, or data.
