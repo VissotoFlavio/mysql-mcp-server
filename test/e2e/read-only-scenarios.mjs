@@ -72,6 +72,26 @@ export async function runReadOnlyScenarios(harness) {
     }
   });
 
+  await readOnlyStep('diagnostic snapshots', async () => {
+    const stats = successPayload(
+      await reader.callTool('inspect_table_stats', {
+        schema: harness.fixtures.database,
+        table: harness.fixtures.tables.records,
+      }),
+    );
+    if (!Object.hasOwn(stats, 'estimatedRows') || !Object.hasOwn(stats, 'dataBytes')) throw scenarioFailure();
+    const grants = successPayload(await reader.callTool('inspect_permissions', {}));
+    if (!grants.items.some((item) => item.scope === 'schema' && item.privilege === 'SELECT')) throw scenarioFailure();
+
+    const admin = await harness.client(harness.fixtures.profiles.migrationAdmin);
+    const status = successPayload(await admin.callTool('inspect_database_health', {}));
+    if (!(status.maxConnections > 0) || !Array.isArray(status.alerts)) throw scenarioFailure();
+    for (const name of ['inspect_locks', 'inspect_active_queries']) {
+      const snapshot = successPayload(await admin.callTool(name, {}));
+      if (!Array.isArray(snapshot.items) || snapshot.items.length > 50 || typeof snapshot.hasMore !== 'boolean') throw scenarioFailure();
+    }
+  });
+
   await readOnlyStep('table description', async () => {
     const description = successPayload(
       await reader.callTool('describe_table', {

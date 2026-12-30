@@ -93,6 +93,18 @@ SQL is limited to 65,536 UTF-16 code units. The client sees its full text, so ke
 
 Audit events contain the operation ID, phase and time. SQL and driver errors are omitted. After `MYSQL_SQL_OUTCOME_UNKNOWN`, verify state before considering a new request. There is no automatic retry.
 
+## Read-only diagnostics
+
+Each tool runs one fixed SELECT with the configured timeout. No approval, SQL input or connection override is needed. Responses omit statement text, lock values, accounts, hosts and connection details. Snapshots are independent and can change between calls.
+
+- `inspect_database_health` takes `{}`. Returns the numeric server version, uptime in seconds, connected and running threads, maximum and estimated available connections, cumulative slow queries, InnoDB transaction and current row lock wait counts, total and free buffer pool pages. Alerts flag connection usage at or above 90% and current lock waits. Requires visibility into Performance Schema global status and PROCESS for INNODB_TRX.
+- `inspect_table_stats` takes `{ schema, table }`. Returns estimated rows, data bytes and index bytes for one visible base table. Statistics may be cached. Null indicates unavailable measurements.
+- `inspect_locks` takes `{}`. Returns InnoDB data lock wait edges as waiting and blocking Performance Schema thread IDs. IDs may be null. Metadata locks are outside this snapshot.
+- `inspect_active_queries` takes `{}`. Lists other foreground Query and Execute threads, longest time in current state first. State duration in seconds can differ from total execution time. A blocker can be idle and absent from this list.
+- `inspect_permissions` takes `{}`. Lists selected direct global and configured-schema grants for the authenticated account (SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, EXECUTE, SHOW VIEW, PROCESS, CREATE VIEW, TRIGGER and EVENT). Roles, wildcard schema patterns, object grants and restrictions are outside this summary. Never use it as an authorization decision.
+
+List responses contain up to 50 `items` and a `hasMore` flag. Visibility depends on server instrumentation and the selected account. Performance Schema reads may require additional privileges. An empty list cannot prove absence of activity. Driver failures use the read-only query codes below. Missing, ambiguous or invalid metadata returns `MYSQL_DIAGNOSTIC_UNAVAILABLE`.
+
 ## Bounded read-only query contract
 
 `execute_read_only_query` and `explain_read_only_query` accept one policy-approved `SELECT` (including a safe CTE) and driver-bound JSON scalar parameters. Queries that read a table, view, CTE, or other data source require a literal `LIMIT` from `0` through `100`, including `LIMIT offset, count` and `LIMIT count OFFSET offset`. A source-free single-row projection such as `SELECT 1 AS probe` is also accepted without `LIMIT`; it cannot produce more than one row. The server rejects multi-statements, mutation statements, locking reads, unsafe nested statements, non-literal limits, and result sets above the response byte limit.
