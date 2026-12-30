@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 
+import { assertBoundedSelectSql } from '../../src/db/sql-policy.js';
 import { createMcpApplication } from '../../src/server.js';
 
 import { validEnvironment } from './fixtures.js';
@@ -87,6 +88,123 @@ function toolMetadata(response: JsonRpcResponse): readonly Record<string, unknow
   assert(Array.isArray(structuredContent.metadata));
   return structuredContent.metadata;
 }
+
+test('diagnostics use bounded policy-checked reads and project only allowed fields', async () => {
+  let rows: unknown[] = [];
+  const calls: string[] = [];
+  const client = await connect(
+    createApplication(async (options, values) => {
+      const { sql, timeout } = options as { sql: string; timeout: number };
+      assert(timeout > 0);
+      assertBoundedSelectSql(sql, 100);
+      assert.match(sql, /^SELECT .*LIMIT (1|2|51)$/su);
+      assert.doesNotMatch(sql, /secret|PROCESSLIST_INFO|LOCK_DATA|;/iu);
+      if (sql.includes('information_schema.TABLES')) assert.deepEqual(values, ['secret', 'records']);
+      calls.push(sql);
+      return [rows];
+    }),
+  );
+  async function read(name: string, data: unknown[], args = {}) {
+    rows = data;
+    const response = await client.request('tools/call', { name, arguments: args });
+    assert(!response.result?.isError, name + ' ' + toolText(response));
+    assert.doesNotMatch(JSON.stringify(response), /secret/u);
+    return JSON.parse(toolText(response));
+  }
+  try {
+    const metrics = await read('inspect_database_health', [
+      {
+        serverVersion: '8.4.3-secret',
+        maxConnections: 100,
+        connected: '90',
+        running: '4',
+        uptimeSeconds: '120',
+        slowQueries: '2',
+        transactions: 1,
+        lockWaits: 1,
+        bufferPages: 10,
+        freeBufferPages: '4',
+      },
+    ]);
+    assert.deepEqual(metrics.alerts, ['REVIEW_CONNECTION_USAGE', 'INSPECT_LOCK_WAITS']);
+    assert.equal(metrics.availableConnections, 10);
+    assert.equal(metrics.version, '8.4.3');
+    assert.deepEqual(
+      await read('inspect_table_stats', [{ estimatedRows: null, dataBytes: '200', indexBytes: 0 }], { schema: 'secret', table: 'records' }),
+      { estimatedRows: null, dataBytes: 200, indexBytes: 0 },
+    );
+    assert.deepEqual(await read('inspect_locks', [{ waitingThread: '2', blockingThread: 3, other: 'secret' }]), {
+      items: [{ waitingThread: 2, blockingThread: 3 }],
+      hasMore: false,
+    });
+    const activity = await read('inspect_active_queries', Array(51).fill({ threadId: '2', stateSeconds: '15', commandType: 'Query', sql: 'secret' }));
+    assert.equal(activity.items.length, 50);
+    assert.equal(activity.hasMore, true);
+    assert.deepEqual(activity.items[0], { threadId: 2, stateSeconds: 15, command: 'Query' });
+    assert.deepEqual(await read('inspect_permissions', [{ grantScope: 'schema', privilegeName: 'SELECT', user: 'secret' }]), {
+      items: [{ scope: 'schema', privilege: 'SELECT' }],
+      hasMore: false,
+    });
+    assert.equal(calls.length, 5);
+  } finally {
+    await client.close();
+  }
+});
+
+test('diagnostics reject extra arguments, missing targets, unsafe counts and untrusted strings without echoing data', async () => {
+  let calls = 0;
+  const client = await connect(
+    createApplication(async () => {
+      calls++;
+      if (calls === 1) throw Object.assign(new Error('secret'), { code: 'ER_TABLEACCESS_DENIED_ERROR' });
+      return [[{ grantScope: 'global', privilegeName: 'secret', waitingThread: '9007199254740992', blockingThread: 1 }]];
+    }),
+  );
+  try {
+    for (const name of ['inspect_table_stats', 'inspect_locks', 'inspect_permissions', 'inspect_database_health', 'inspect_active_queries']) {
+      const response = await client.request('tools/call', { name, arguments: { sql: 'select 1' } });
+      assert(response.result?.isError || !response.result);
+    }
+    assert.equal(calls, 0);
+    for (const name of ['inspect_active_queries', 'inspect_permissions', 'inspect_locks']) {
+      const response = await client.request('tools/call', { name, arguments: {} });
+      assert.equal(response.result?.isError, true);
+      assert.doesNotMatch(JSON.stringify(response), /secret|9007199254740992/u);
+      assert.equal(
+        (response.result?.structuredContent as { code: string }).code,
+        name === 'inspect_active_queries' ? 'MYSQL_QUERY_AUTHORIZATION_DENIED' : 'MYSQL_DIAGNOSTIC_UNAVAILABLE',
+      );
+    }
+    assert.equal(calls, 3);
+  } finally {
+    await client.close();
+  }
+});
+
+test('diagnostics distinguish empty snapshots, unavailable metadata and timeouts', async () => {
+  let calls = 0;
+  const client = await connect(
+    createApplication(async () => {
+      calls++;
+      if (calls === 4) throw Object.assign(new Error('secret'), { code: 'PROTOCOL_SEQUENCE_TIMEOUT' });
+      return [[]];
+    }),
+  );
+  try {
+    const call = (name: string, args = {}) => client.request('tools/call', { name, arguments: args });
+    assert.deepEqual((await call('inspect_locks')).result?.structuredContent, { items: [], hasMore: false });
+    const missing = await call('inspect_table_stats', { schema: 'catalog', table: 'records' });
+    assert.equal(missing.result?.isError, true);
+    const unavailable = await call('inspect_database_health');
+    assert.equal(unavailable.result?.isError, true);
+    const timeout = await call('inspect_active_queries');
+    assert.equal((timeout.result?.structuredContent as { code: string }).code, 'MYSQL_QUERY_TIMEOUT');
+    assert.doesNotMatch(JSON.stringify(timeout), /secret/u);
+    assert.equal(calls, 4);
+  } finally {
+    await client.close();
+  }
+});
 
 test('lists no schemas when information_schema reports none', async () => {
   const application = createApplication(async () => [[]]);
