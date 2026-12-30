@@ -55,7 +55,7 @@ const tablesInputSchema: StandardSchemaWithJSON<TablesInput> = {
   },
 };
 
-const relationsInputSchema: StandardSchemaWithJSON<RelationsInput> = {
+export const relationsInputSchema: StandardSchemaWithJSON<RelationsInput> = {
   '~standard': {
     version: 1,
     vendor: 'mysql-mcp-server',

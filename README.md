@@ -29,6 +29,10 @@ Preview tools remain read-only helpers, but do not issue execution tokens and ar
 
 Read-only discovery is bounded: schema and table listings use short-lived opaque cursors, `describe_table` returns structural column planning fields without default values, and `inspect_table_relations` returns secondary indexes plus inbound and outbound foreign-key relationships. It never returns index expressions, object definitions, or table rows.
 
+## Read-only diagnostics
+
+Use `inspect_database_health` for a server snapshot, then correlate `inspect_locks` and `inspect_active_queries` by thread ID. Use `inspect_table_stats` for one table and `inspect_permissions` for selected direct grants. See [scope and visibility](docs/configuration.md#read-only-diagnostics).
+
 ## Setup
 
 Run `mysql-mcp-server init-config` from an interactive terminal to create the per-user local profile at `~/.mysql-mcp-server/profiles.json` (the equivalent location below the Windows user profile on Windows). The wizard stores either a password environment-variable reference or, after a hidden prompt and confirmation, a locally protected password. It never connects to MySQL or changes database users, grants, schema, or data.

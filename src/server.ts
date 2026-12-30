@@ -33,6 +33,7 @@ import { registerCreateUniqueIndexTool } from './tools/create-unique-index.js';
 import { registerCreateViewTool } from './tools/create-view.js';
 import { registerDeleteRowsTool } from './tools/delete-rows.js';
 import { registerDescribeTableTool } from './tools/describe-table.js';
+import { registerDiagnosticTools } from './tools/diagnostics.js';
 import { registerDiscoveryTools } from './tools/discovery.js';
 import { registerDmlPreviewTools } from './tools/dml-preview.js';
 import { registerDropIndexTool } from './tools/drop-index.js';
@@ -104,6 +105,7 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   server.server.oninitialized = () => clearWriteApprovals(server);
   registerDiscoveryTools(server, mysql);
   registerDescribeTableTool(server, mysql);
+  registerDiagnosticTools(server, mysql);
   registerReadOnlyQueryTool(server, mysql);
   registerExplainQueryTool(server, mysql);
   registerExecuteSqlTool(server, mysql);
