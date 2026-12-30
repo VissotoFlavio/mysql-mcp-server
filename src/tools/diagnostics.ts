@@ -131,12 +131,14 @@ const privileges = [
   'TRIGGER',
   'EVENT',
 ];
-const permissionSql = `SELECT 'global' AS grantScope, PRIVILEGE_TYPE AS privilegeName
+const permissionSql = `SELECT grantScope, privilegeName FROM (
+  SELECT 'global' AS grantScope, PRIVILEGE_TYPE AS privilegeName
   FROM information_schema.USER_PRIVILEGES WHERE ${grantee}
   AND PRIVILEGE_TYPE IN ('${privileges.join("','")}')
   UNION ALL SELECT 'schema' AS grantScope, PRIVILEGE_TYPE AS privilegeName
   FROM information_schema.SCHEMA_PRIVILEGES WHERE ${grantee} AND TABLE_SCHEMA = DATABASE()
-  AND PRIVILEGE_TYPE IN ('${privileges.join("','")}') LIMIT 51`;
+  AND PRIVILEGE_TYPE IN ('${privileges.join("','")}')
+  ) AS visibleGrants LIMIT 51`;
 
 function permissions(rows: Row[]) {
   return page(rows, (row) => ({

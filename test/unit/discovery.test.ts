@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 
+import { assertBoundedSelectSql } from '../../src/db/sql-policy.js';
 import { createMcpApplication } from '../../src/server.js';
 
 import { validEnvironment } from './fixtures.js';
@@ -95,6 +96,7 @@ test('diagnostics use bounded policy-checked reads and project only allowed fiel
     createApplication(async (options, values) => {
       const { sql, timeout } = options as { sql: string; timeout: number };
       assert(timeout > 0);
+      assertBoundedSelectSql(sql, 100);
       assert.match(sql, /^SELECT .*LIMIT (1|2|51)$/su);
       assert.doesNotMatch(sql, /secret|PROCESSLIST_INFO|LOCK_DATA|;/iu);
       if (sql.includes('information_schema.TABLES')) assert.deepEqual(values, ['secret', 'records']);
