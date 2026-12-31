@@ -93,6 +93,28 @@ SQL is limited to 65,536 UTF-16 code units. The client sees its full text, so ke
 
 Audit events contain the operation ID, phase and time. SQL and driver errors are omitted. After `MYSQL_SQL_OUTCOME_UNKNOWN`, verify state before considering a new request. There is no automatic retry.
 
+## Advanced discovery
+
+Each tool runs one bounded SELECT against information_schema with the configured timeout. These tools expose structural metadata visible to the configured account. They omit SQL bodies, definitions, definers, comments and stored rows. Results depend on privileges and server support. An empty page cannot establish that an object is absent or safe to remove.
+
+| Tool                      | Input                              | Result                                                                                                                                     |
+| ------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `search_database_objects` | `{ schema, term, kind?, cursor? }` | Case-insensitive name fragment search. Each match includes `objectKind`, `objectName` and the parent `tableName` for columns and triggers. |
+| `list_views`              | `{ schema, cursor? }`              | View name, updatability and check option.                                                                                                  |
+| `list_triggers`           | `{ schema, cursor? }`              | Trigger name, subject table, timing and event.                                                                                             |
+| `list_routines`           | `{ schema, cursor? }`              | Procedure or function name, type, declared SQL data access and determinism.                                                                |
+| `list_events`             | `{ schema, cursor? }`              | Scheduled event name, schedule type and status.                                                                                            |
+| `inspect_dependencies`    | `{ schema, table, cursor? }`       | Direct relationships for a table or view, including related schema, name and foreign key constraint name when applicable.                  |
+| `get_schema_graph`        | `{ schema, rootTable?, depth? }`   | Base table names in `nodes`, directed foreign keys in `edges` and a `truncated` flag.                                                      |
+
+Identifiers and search terms are limited to 64 characters. Use a nonblank term. Percent and underscore are literal characters. Restrict `kind` to TABLE, VIEW, COLUMN, TRIGGER, FUNCTION, PROCEDURE or EVENT, or omit it to search all seven kinds.
+
+Paged tools return up to 50 `metadata` entries. Repeat the same request with the returned `nextCursor` as `cursor` until it is null. Each token is single-use, expires after five minutes and is tied to this server instance, tool and arguments. Pages use offsets. Restart if metadata changes during traversal.
+
+For dependencies, INBOUND means the related object depends on the requested object. OUTBOUND means the requested object refers to the related one. Results cover foreign keys, direct view references from VIEW_TABLE_USAGE and trigger attachments. They can cross schemas. Trigger bodies, routine calls, dynamic SQL and transitive references are outside this check.
+
+The graph includes isolated tables and follows foreign keys in both directions within one schema. Edges point from child to parent and group column pairs in constraint order. With an exact `rootTable`, depth defaults to one hop and can range from zero to five. Without a root, omit depth. A graph contains at most 100 nodes, 100 edges and 256 column pairs. Check `truncated` before interpreting results. The server rejects a missing root, inconsistent metadata or more than 2,048 joined catalog rows before traversal to avoid splitting a composite key.
+
 ## Read-only diagnostics
 
 Each tool runs one fixed SELECT with the configured timeout. No approval, SQL input or connection override is needed. Responses omit statement text, lock values, accounts, hosts and connection details. Snapshots are independent and can change between calls.

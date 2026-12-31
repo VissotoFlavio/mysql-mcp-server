@@ -29,6 +29,10 @@ Preview tools remain read-only helpers, but do not issue execution tokens and ar
 
 Read-only discovery is bounded: schema and table listings use short-lived opaque cursors, `describe_table` returns structural column planning fields without default values, and `inspect_table_relations` returns secondary indexes plus inbound and outbound foreign-key relationships. It never returns index expressions, object definitions, or table rows.
 
+## Advanced discovery
+
+Use `search_database_objects` to locate an object or column by part of its name. Explore nearby tables with `get_schema_graph` and check direct references with `inspect_dependencies`. Use `list_views`, `list_triggers`, `list_routines` and `list_events` for structural inventories. See [arguments, visibility and pagination](docs/configuration.md#advanced-discovery).
+
 ## Read-only diagnostics
 
 Use `inspect_database_health` for a server snapshot, then correlate `inspect_locks` and `inspect_active_queries` by thread ID. Use `inspect_table_stats` for one table and `inspect_permissions` for selected direct grants. See [scope and visibility](docs/configuration.md#read-only-diagnostics).

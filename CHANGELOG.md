@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.29.0 - 2026-12-30
+
+- [#304](https://github.com/VissotoFlavio/mysql-mcp-server/issues/304) adds literal name searches across seven object kinds.
+- [#305](https://github.com/VissotoFlavio/mysql-mcp-server/issues/305) and [#306](https://github.com/VissotoFlavio/mysql-mcp-server/issues/306) add bounded foreign-key graphs and direct dependency inspection.
+- [#307](https://github.com/VissotoFlavio/mysql-mcp-server/issues/307), [#308](https://github.com/VissotoFlavio/mysql-mcp-server/issues/308), [#309](https://github.com/VissotoFlavio/mysql-mcp-server/issues/309) and [#310](https://github.com/VissotoFlavio/mysql-mcp-server/issues/310) add paged inventories of views, triggers, routines and scheduled events.
+
 ## 0.28.0 - 2026-12-30
 
 - [#296](https://github.com/VissotoFlavio/mysql-mcp-server/issues/296) adds read-only EXPLAIN analysis with per-step findings and recommendations.

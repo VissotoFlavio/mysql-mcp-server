@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
 
 import { InMemoryTransport, LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 
@@ -62,4 +63,30 @@ export function toolText(response: JsonRpcResponse): string {
   const content = response.result?.content as ReadonlyArray<{ readonly type: string; readonly text: string }>;
   assert.equal(content[0]?.type, 'text');
   return content[0].text;
+}
+
+export async function setup(t: TestContext) {
+  const calls: { sql: string; timeout: number; values: unknown }[] = [];
+  let rows: unknown[] = [];
+  const client = await connect(
+    createApplication(async (options, values) => {
+      calls.push({ ...(options as { sql: string; timeout: number }), values });
+      return [rows, []];
+    }),
+  );
+  t.after(() => client.close());
+  async function request(name: string, args: object, data: unknown[] = []) {
+    rows = data;
+    const response = await client.request('tools/call', { name, arguments: args });
+    assert.doesNotMatch(JSON.stringify(response), /secret/u);
+    return response;
+  }
+  async function run(name: string, args: object, data: unknown[]) {
+    const response = await request(name, args, data);
+    assert(!response.result?.isError, toolText(response));
+    const result = JSON.parse(toolText(response));
+    assert.deepEqual(response.result?.structuredContent, result);
+    return result;
+  }
+  return { calls, run, request, client };
 }

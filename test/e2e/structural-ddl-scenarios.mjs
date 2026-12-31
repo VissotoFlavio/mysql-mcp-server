@@ -204,6 +204,16 @@ export async function runStructuralDdlScenarios(harness) {
     'create_view',
   );
   operationIds.push(view.operationId);
+  const views = payload(await admin.callTool('list_views', { schema }));
+  if (!includesMetadata(views, (item) => item.viewName === tables.structuralView)) throw fail();
+  const dependencies = payload(await admin.callTool('inspect_dependencies', { schema, table: tables.structuralView }));
+  if (
+    !includesMetadata(
+      dependencies,
+      (item) => item.relationKind === 'VIEW_REFERENCE' && item.directionName === 'OUTBOUND' && item.relatedName === tables.structuralFinal,
+    )
+  )
+    throw fail();
 
   const parent = operation(
     await admin.callTool(

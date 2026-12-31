@@ -17,6 +17,7 @@ import {
   type MigrationAdministrationAuditWriter,
   type MigrationAdministrationConfig,
 } from './migration-administration.js';
+import { registerAdvancedDiscovery } from './tools/advanced-discovery.js';
 import { registerAlterTableAddColumnTool } from './tools/alter-table-add-column.js';
 import { registerAlterTableAddForeignKeyTool } from './tools/alter-table-add-foreign-key.js';
 import { registerAlterTableDropColumnTool } from './tools/alter-table-drop-column.js';
@@ -105,6 +106,7 @@ export function createMcpApplication(options: McpApplicationOptions = {}): McpAp
   server.server.onclose = () => clearWriteApprovals(server);
   server.server.oninitialized = () => clearWriteApprovals(server);
   registerDiscoveryTools(server, mysql);
+  registerAdvancedDiscovery(server, mysql);
   registerDescribeTableTool(server, mysql);
   registerDiagnosticTools(server, mysql);
   registerPerformanceTools(server, mysql);

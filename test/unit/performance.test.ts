@@ -1,39 +1,13 @@
 import assert from 'node:assert/strict';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 
-import { connect, createApplication, toolText } from './read-only-client.js';
+import { setup } from './read-only-client.js';
 
 const target = { schema: 'catalog', table: 'records' };
 const select = { sql: 'SELECT id FROM records WHERE id = ? LIMIT 10', parameters: ['secret'] };
 const columns = ['id', 'code', 'label'].map((columnName) => ({ indexName: null, columnName, dataType: 'int' }));
 function part(indexName: string, columnName: string | null, seq = 1, options = {}) {
   return { indexName, columnName, seq, prefixLength: null, directionCode: 'A', indexType: 'BTREE', nonUnique: 1, visibility: 'YES', ...options };
-}
-
-async function setup(t: TestContext) {
-  const calls: { sql: string; timeout: number; values: unknown }[] = [];
-  let rows: unknown[] = [];
-  const client = await connect(
-    createApplication(async (options, values) => {
-      calls.push({ ...(options as { sql: string; timeout: number }), values });
-      return [rows, []];
-    }),
-  );
-  t.after(() => client.close());
-  async function request(name: string, args: object, data: unknown[] = []) {
-    rows = data;
-    const response = await client.request('tools/call', { name, arguments: args });
-    assert.doesNotMatch(JSON.stringify(response), /secret/u);
-    return response;
-  }
-  async function run(name: string, args: object, data: unknown[]) {
-    const response = await request(name, args, data);
-    assert(!response.result?.isError, toolText(response));
-    const result = JSON.parse(toolText(response));
-    assert.deepEqual(response.result?.structuredContent, result);
-    return result;
-  }
-  return { calls, run, request, client };
 }
 
 test('advertises all four performance tools with read-only annotations and output schemas', async (t) => {

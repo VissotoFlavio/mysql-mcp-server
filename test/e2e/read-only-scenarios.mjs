@@ -72,6 +72,24 @@ export async function runReadOnlyScenarios(harness) {
     }
   });
 
+  await readOnlyStep('advanced discovery', async () => {
+    const schema = harness.fixtures.database;
+    const { records, relations } = harness.fixtures.tables;
+    const search = successPayload(await reader.callTool('search_database_objects', { schema, term: 'record_id' }));
+    if (!matchingMetadata(search, (item) => item.objectKind === 'COLUMN' && item.tableName === records && item.objectName === 'record_id'))
+      throw scenarioFailure();
+    const graph = successPayload(await reader.callTool('get_schema_graph', { schema, rootTable: records, depth: 1 }));
+    if (!graph.edges.some((edge) => edge.source === relations && edge.target === records && edge.columns[0].source === 'record_id'))
+      throw scenarioFailure();
+    const dependencies = successPayload(await reader.callTool('inspect_dependencies', { schema, table: records }));
+    if (!matchingMetadata(dependencies, (item) => item.directionName === 'INBOUND' && item.relatedName === relations)) throw scenarioFailure();
+    const admin = await harness.client(harness.fixtures.profiles.migrationAdmin);
+    for (const name of ['list_routines', 'list_events']) {
+      const result = successPayload(await admin.callTool(name, { schema }));
+      if (!Array.isArray(result.metadata) || result.metadata.length > 50) throw scenarioFailure();
+    }
+  });
+
   await readOnlyStep('diagnostic snapshots', async () => {
     const stats = successPayload(
       await reader.callTool('inspect_table_stats', {
