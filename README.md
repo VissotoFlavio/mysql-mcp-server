@@ -8,7 +8,11 @@ MySQL MCP server with read-only discovery, structured tools and interactive exec
 
 Use `execute_sql` with `{ sql }` to run one statement, including an unfiltered UPDATE or DELETE. The configured MySQL account determines access. **Any operation the account can perform may be requested**, including irreversible changes and privilege management.
 
-By default each `execute_sql` call and structured mutation asks for approval. In a trusted client that identifies the current context window, you can also check **Don’t ask again in this context window** to allow all subsequent SQL and writes in that window, including destructive operations. Review the full request before accepting. Never put credentials in SQL. Dedicated discovery, read-only queries, previews and inspection require no approval. See [configuration](docs/configuration.md#interactive-approval) for compatibility and migration details.
+Each structured mutation and each `execute_sql` call asks for approval by default. In an identified context window, you may remember approval for inserts alone, one operation group or all SQL and writes. Use `get_approval_status` to review consent and `revoke_approval` to clear it. See [interactive approval](docs/configuration.md#interactive-approval) for scope and client requirements. Never put credentials in SQL.
+
+- `upsert_rows` accepts insert rows and an explicit list of `updateColumns`. Supply the full non-null primary key in every row. It must be the only unique index. Key updates, generated columns and auto-increment assignments are rejected. MySQL can count a changed duplicate as two affected rows.
+- `preview_update_rows` and `preview_delete_rows` check one extra match. When `hasMoreMatches` is true, `matchedRows` is capped at the requested limit and `countIsExact` is false. Concurrent changes can affect a later write.
+- `inspect_check_constraints` lists up to 100 names and enforcement flags. Use `alter_table_add_check_constraint` with a named constraint and a predicate such as `{"column":"quantity","operator":"gte","value":0}`. Supported bounds are `gte` and `lte` on ordinary integer columns. Adding an enforced rule can scan the table. `alter_table_drop_check_constraint` removes a named rule. Both require a schema, table, constraint name and reason, and require complete metadata within the 100-rule limit.
 
 Structured tools accept these inputs:
 

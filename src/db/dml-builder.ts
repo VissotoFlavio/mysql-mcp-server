@@ -336,7 +336,7 @@ export function buildDmlPreviewStatement(input: DmlBuilderInput): BuiltDmlStatem
   const limit = validateLimit(request.limit);
   const orderBy = orderByPrimaryKey(request.primaryKey, catalog);
   return immutableStatement(
-    `SELECT 1 AS matched FROM ${escapeTarget(request.target as DmlTarget)} WHERE ${filters.sql} ORDER BY ${orderBy} LIMIT ${limit}`,
+    `SELECT 1 AS matched FROM ${escapeTarget(request.target as DmlTarget)} WHERE ${filters.sql} ORDER BY ${orderBy} LIMIT ${limit + 1}`,
     filters.values,
   );
 }

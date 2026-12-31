@@ -75,6 +75,8 @@ function createApplication(
   options: Readonly<{
     metadata?: readonly MetadataRow[];
     primaryKeys?: readonly PrimaryKeyRow[];
+    uniqueKeys?: readonly unknown[];
+    audit?: (line: string) => void;
     execute?: (...args: unknown[]) => Promise<unknown>;
   }> = {},
 ) {
@@ -82,10 +84,12 @@ function createApplication(
   const primaryKeys = options.primaryKeys ?? primaryKeyRows;
   return createMcpApplication({
     environment: validEnvironment({ MYSQL_DML_ENABLED: 'true' }),
+    dmlAuditWriter: options.audit,
     driver: {
       createPool() {
         return {
           async query(queryOptions: { readonly sql: string }) {
+            if (queryOptions.sql.includes('information_schema.STATISTICS')) return [options.uniqueKeys ?? [], []];
             if (queryOptions.sql.includes('FROM information_schema.KEY_COLUMN_USAGE')) return [primaryKeys, []];
             if (queryOptions.sql.includes('FROM information_schema.TABLES AS tables')) return [metadata, []];
             return [[], []];
@@ -143,6 +147,83 @@ function toolText(response: JsonRpcResponse): string {
 function insertArguments(rows: readonly Readonly<Record<string, unknown>>[] = [{ name: 'safe-value' }]) {
   return { schema: 'app', table: 'orders', rows, reason: 'controlled insert' };
 }
+
+const upsertArgs = { ...insertArguments([{ id: 1, name: 'secret' }]), updateColumns: ['name'] };
+const ordinary = metadataRows.map((row) => ({ ...row, extra: '' }));
+const soleKey = [{ indexName: 'PRIMARY', columnName: 'id', positionInKey: 1, prefixLength: null }];
+test('upsert binds all values and audits a two-count update without payload values', async (t) => {
+  const audit: string[] = [];
+  const statements: unknown[][] = [];
+  const client = await connect(
+    createApplication({
+      metadata: ordinary,
+      uniqueKeys: soleKey,
+      audit: (line) => audit.push(line),
+      execute: async (...args) => {
+        statements.push(args);
+        return [{ affectedRows: 2, insertId: 0, warningStatus: 0 }, []];
+      },
+    }),
+  );
+  t.after(() => client.close());
+  const response = await client.request('tools/call', { name: 'upsert_rows', arguments: upsertArgs });
+  assert.equal(response.result?.isError, undefined, JSON.stringify(response));
+  assert.equal(statements.length, 1);
+  assert.deepEqual(statements[0][1], [1, 'secret']);
+  assert.match((statements[0][0] as { sql: string }).sql, /ON DUPLICATE KEY UPDATE `name` = VALUES\(`name`\)$/u);
+  assert.doesNotMatch(JSON.stringify([response, audit]), /secret/u);
+  assert.equal(JSON.parse(toolText(response)).affectedRows, 2);
+  assert.equal(audit.length, 2);
+  assert.equal(JSON.parse(audit[1]).operation, 'upsert');
+  assert.equal(JSON.parse(audit[1]).affectedCount, 2);
+});
+
+test('upsert rejects ambiguous keys, missing or protected columns and invalid updates before execution', async (t) => {
+  let calls = 0;
+  for (const uniqueKeys of [[], soleKey, [...soleKey, { ...soleKey[0], indexName: 'other' }]]) {
+    const client = await connect(
+      createApplication({
+        metadata: ordinary,
+        uniqueKeys,
+        execute: async () => {
+          calls++;
+        },
+      }),
+    );
+    t.after(() => client.close());
+    for (const args of [
+      { ...upsertArgs, updateColumns: ['id'] },
+      { ...upsertArgs, updateColumns: ['name', 'name'] },
+      { ...upsertArgs, rows: [{ name: 'secret' }] },
+      { ...upsertArgs, rows: [{ id: null, name: 'secret' }] },
+      ...(uniqueKeys.length === 1 ? [] : [upsertArgs]),
+    ]) {
+      const response = await client.request('tools/call', { name: 'upsert_rows', arguments: args });
+      assert(!response.result || response.result.isError);
+    }
+  }
+  assert.equal(calls, 0);
+});
+
+test('upsert does not retry an uncertain submission', async (t) => {
+  let calls = 0;
+  const client = await connect(
+    createApplication({
+      metadata: ordinary,
+      uniqueKeys: soleKey,
+      audit: () => {},
+      execute: async () => {
+        calls++;
+        throw Object.assign(new Error('secret'), { code: 'PROTOCOL_CONNECTION_LOST' });
+      },
+    }),
+  );
+  t.after(() => client.close());
+  const response = await client.request('tools/call', { name: 'upsert_rows', arguments: upsertArgs });
+  assert.equal(calls, 1);
+  assert.equal(JSON.parse(JSON.stringify(response.result?.structuredContent)).code, 'MYSQL_DML_OUTCOME_UNKNOWN');
+  assert.doesNotMatch(JSON.stringify(response), /secret/u);
+});
 
 test('registers insert_rows despite legacy DML opt-in values', async () => {
   const disabled = createMcpApplication({

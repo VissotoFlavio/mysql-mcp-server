@@ -81,7 +81,16 @@ Use a trusted client that supports MCP form elicitation and presents each reques
 
 By default each structured write and each `execute_sql` call asks for approval. The form shows the operation and arguments. Each pending form expires after two minutes and its response can only be used once. Declining, cancelling or leaving **Approve this operation** unchecked prevents execution. Dedicated read-only and preview tools do not ask.
 
-Optionally check **Don’t ask again in this context window** alongside approval. This allows all subsequent SQL and structured writes in the same window, including destructive statements, grants and other administrative changes. It can span multiple prompts within that window. To resume per-call approval early, disconnect and restart the MCP server. Client-side permission dialogs are independent.
+In an identified window, optionally select one scope alongside approval. Leave every optional box unchecked to approve once. Scopes accumulate across approvals.
+
+- `insert` covers only `insert_rows` and is offered only there.
+- `dml` covers structured inserts, upserts, updates and deletes.
+- `ddl` includes destructive operations such as drops and truncation.
+- `administration` includes migration accounts, privileges, triggers and binary log trust.
+- `sql` covers every `execute_sql` call, including destructive and administrative statements.
+- `all` covers all of these groups.
+
+The group option applies to the current tool's group. Call `get_approval_status` with `{}` to see `contextIdentified` and `rememberedScopes`. Call `revoke_approval` with `{}` to clear all remembered scopes and outstanding forms on this server. Revocation neither contacts MySQL nor cancels work already running. Client-side permission dialogs are independent.
 
 The server uses trusted client metadata (`_meta.sessionId`, `_meta.threadId`, `_meta.windowId`) to identify the active context. It keeps consent in memory and clears it on disconnect, initialization or when another approval-checked call changes or loses that identity. The client must change the window ID when replacing the context. Without all three identifiers the form only offers single-use approval. Without form support writes cannot proceed.
 

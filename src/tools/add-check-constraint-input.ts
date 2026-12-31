@@ -32,17 +32,17 @@ function identifier(value: unknown): string {
   return value;
 }
 
-export function normalizeAddCheckConstraintInput(value: unknown): AddCheckConstraintInput {
-  let snapshot: unknown;
-  try {
-    snapshot = snapshotDdlInput(value, { maximumBytes: 262_144, maximumDepth: 10, fail: invalid });
-  } catch {
-    invalid();
-  }
-  const input = record(snapshot, ['schema', 'table', 'constraint', 'predicate', 'reason']);
-  const predicate = record(input.predicate, ['column', 'operator', 'value']);
-  if (predicate.operator !== 'gte' && predicate.operator !== 'lte') invalid();
-  if (typeof predicate.value !== 'number' || !Number.isSafeInteger(predicate.value)) invalid();
+export type DropCheckConstraintInput = Omit<AddCheckConstraintInput, 'predicate'>;
+export type CheckOperation = 'alter_table_add_check_constraint' | 'alter_table_drop_check_constraint';
+export function normalizeCheck(operation: CheckOperation, value: unknown): AddCheckConstraintInput | DropCheckConstraintInput {
+  if (operation === 'alter_table_add_check_constraint') return normalizeAddCheckConstraintInput(value);
+  if (operation !== 'alter_table_drop_check_constraint') invalid();
+  const snapshot = snapshotDdlInput(value, { maximumBytes: 262144, maximumDepth: 10, fail: invalid });
+  const input = record(snapshot, ['schema', 'table', 'constraint', 'reason']);
+  return normalizeTarget(input);
+}
+
+function normalizeTarget(input: Record<string, unknown>): DropCheckConstraintInput {
   if (
     typeof input.reason !== 'string' ||
     input.reason.trim().length < 1 ||
@@ -54,9 +54,31 @@ export function normalizeAddCheckConstraintInput(value: unknown): AddCheckConstr
     schema: identifier(input.schema),
     table: identifier(input.table),
     constraint: identifier(input.constraint),
-    predicate: Object.freeze({ column: identifier(predicate.column), operator: predicate.operator, value: predicate.value }),
     reason: input.reason.trim(),
   });
+}
+
+export function normalizeAddCheckConstraintInput(value: unknown): AddCheckConstraintInput {
+  let snapshot: unknown;
+  try {
+    snapshot = snapshotDdlInput(value, { maximumBytes: 262_144, maximumDepth: 10, fail: invalid });
+  } catch {
+    invalid();
+  }
+  const input = record(snapshot, ['schema', 'table', 'constraint', 'predicate', 'reason']);
+  const predicate = record(input.predicate, ['column', 'operator', 'value']);
+  if (predicate.operator !== 'gte' && predicate.operator !== 'lte') invalid();
+  if (typeof predicate.value !== 'number' || !Number.isSafeInteger(predicate.value)) invalid();
+  return Object.freeze({
+    ...normalizeTarget(input),
+    predicate: Object.freeze({ column: identifier(predicate.column), operator: predicate.operator, value: predicate.value }),
+  });
+}
+
+export function checkSql(operation: CheckOperation, value: unknown): string {
+  if (operation === 'alter_table_add_check_constraint') return buildAddCheckConstraintSql(value);
+  const input = normalizeCheck(operation, value);
+  return `ALTER TABLE \`${input.schema}\`.\`${input.table}\` DROP CHECK \`${input.constraint}\``;
 }
 
 /** Renders only the reviewed numeric grammar; the integer is never treated as SQL text. */
