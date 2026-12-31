@@ -1,8 +1,8 @@
 import type { McpServer, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
-import type { ResultSetHeader } from 'mysql2';
+import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 
 import { toSafeDmlOutcome } from '../db/dml-audit.js';
-import { validateDmlMetadata } from '../db/metadata.js';
+import { DmlMetadataError, validateDmlMetadata } from '../db/metadata.js';
 import {
   createAuditedDmlStatement,
   DmlResultError,
@@ -13,8 +13,10 @@ import {
 } from '../db/pool.js';
 import { requestWriteApproval } from '../write-approval.js';
 
+import { output, shape, numeric } from './diagnostic-contract.js';
 import {
   MAX_DML_COLUMNS,
+  normalizeUpsertInput,
   DML_NO_CONTROL_CHARACTERS_JSON_SCHEMA_PATTERN,
   DML_SCALAR_JSON_SCHEMA,
   MAX_DML_IDENTIFIER_LENGTH,
@@ -94,7 +96,7 @@ function isInsertRowsInputShape(value: unknown): value is InsertRowsInput {
   return typeof value.schema === 'string' && typeof value.table === 'string' && typeof value.reason === 'string' && Array.isArray(value.rows);
 }
 
-function insertRowsInputJsonSchema(): Record<string, unknown> {
+function insertRowsInputJsonSchema() {
   return {
     type: 'object',
     description: `Insert 1-${MAX_DML_ROWS} rows with at most ${MAX_DML_COLUMNS} columns and ${MAX_DML_PARAMETERS} prepared parameters within a ${MAX_DML_PAYLOAD_BYTES}-byte JSON payload.`,
@@ -248,7 +250,105 @@ function insertRowsResult(result: ResultSetHeader, operationId: string, input: D
   };
 }
 
+function upsertSchema() {
+  const base = insertRowsInputJsonSchema();
+  return {
+    ...base,
+    required: [...base.required, 'updateColumns'],
+    properties: {
+      ...base.properties,
+      updateColumns: { type: 'array', uniqueItems: true, minItems: 1, maxItems: MAX_DML_COLUMNS, items: base.properties.rows.items.propertyNames },
+    },
+  };
+}
+const upsertInput: StandardSchemaWithJSON<InsertRowsInput & { updateColumns: string[] }> = {
+  '~standard': {
+    version: 1,
+    vendor: 'mysql-mcp-server',
+    validate(value) {
+      try {
+        normalizeUpsertInput(value);
+        return { value: value as InsertRowsInput & { updateColumns: string[] } };
+      } catch {
+        return { issues: [{ message: 'Invalid arguments for upsert_rows.' }] };
+      }
+    },
+    jsonSchema: { input: upsertSchema, output: upsertSchema },
+  },
+};
+
+async function upsertStatement(mysql: ConnectionLayerBundle, input: ReturnType<typeof normalizeUpsertInput>) {
+  const { schema, table } = input.target;
+  const { primaryKey } = await validateDmlMetadata(mysql, schema, table, input.columns);
+  if (
+    !primaryKey.length ||
+    primaryKey.some((key) => !input.columns.includes(key) || input.updateColumns.includes(key) || input.rows.some((row) => row[key] === null))
+  ) {
+    throw new DmlMetadataError('Upsert requires every primary key field and cannot update key columns.');
+  }
+  // ON DUPLICATE KEY UPDATE can match any unique key, even an invisible one.
+  const [keys] = await mysql.query<RowDataPacket[]>(
+    {
+      ...mysql.queryOptions(),
+      sql: `SELECT INDEX_NAME AS indexName, COLUMN_NAME AS columnName, SEQ_IN_INDEX AS positionInKey, SUB_PART AS prefixLength
+ FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 ORDER BY INDEX_NAME, SEQ_IN_INDEX LIMIT 17`,
+    },
+    [schema, table],
+  );
+  if (
+    !Array.isArray(keys) ||
+    primaryKey.length > 16 ||
+    keys.length !== primaryKey.length ||
+    keys.some(
+      (key, i) =>
+        key.indexName !== 'PRIMARY' ||
+        key.columnName !== primaryKey[i] ||
+        (key.positionInKey !== i + 1 && key.positionInKey !== String(i + 1)) ||
+        key.prefixLength !== null,
+    )
+  ) {
+    throw new DmlMetadataError('Upsert requires a full primary key as the only unique index.');
+  }
+  return createAuditedDmlStatement('upsert', { ...input, conflictColumns: primaryKey });
+}
+
 export function registerInsertRowsTool(server: McpServer, mysql: ConnectionLayerBundle): void {
+  server.registerTool(
+    'upsert_rows',
+    {
+      description:
+        'Insert bounded rows or update only updateColumns on primary-key conflict. Supply all primary keys. Other unique indexes and auto-increment keys are unsupported. Affected rows use MySQL counts.',
+      inputSchema: upsertInput,
+      outputSchema: output({
+        operation: { const: 'upsert' },
+        operationId: { type: 'string' },
+        target: shape({ schema: { type: 'string' }, table: { type: 'string' } }),
+        affectedRows: { ...numeric, maximum: 2 * MAX_DML_ROWS },
+        warnings: numeric,
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    async (input, ctx) => {
+      try {
+        const normalized = normalizeUpsertInput(input);
+        const approval = requestWriteApproval(server, ctx, 'upsert_rows', input);
+        if (approval) return approval;
+        const statement = await upsertStatement(mysql, normalized);
+        const [result, , operationId] = await mysql.dml.executeDmlWithOperationId<ResultSetHeader>(statement);
+        const { schema, table } = normalized.target;
+        const structuredContent = {
+          operation: 'upsert',
+          operationId,
+          target: { schema, table },
+          affectedRows: result.affectedRows,
+          warnings: result.warningStatus,
+        };
+        return { structuredContent, content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }] };
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
   server.registerTool(
     'insert_rows',
     {

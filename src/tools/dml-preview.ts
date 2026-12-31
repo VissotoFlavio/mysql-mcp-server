@@ -14,6 +14,8 @@ type PreviewResult = Readonly<{
   target: Readonly<{ schema: string; table: string }>;
   matchedRows: number;
   requestedLimit: number;
+  hasMoreMatches: boolean;
+  countIsExact: boolean;
 }>;
 
 type PreviewError = Readonly<{ code: string; message: string }>;
@@ -59,8 +61,10 @@ const previewOutputSchema = schema(
     target: { type: 'object' },
     matchedRows: { type: 'integer', minimum: 0 },
     requestedLimit: { type: 'integer', minimum: 1 },
+    hasMoreMatches: { type: 'boolean' },
+    countIsExact: { type: 'boolean' },
   },
-  ['operation', 'target', 'matchedRows', 'requestedLimit'],
+  ['operation', 'target', 'matchedRows', 'requestedLimit', 'hasMoreMatches', 'countIsExact'],
 );
 
 function statementInput(
@@ -90,11 +94,13 @@ async function preview(mysql: ConnectionLayerBundle, operation: 'update' | 'dele
   }
   const built = buildDmlPreviewStatement(statementInput(input, metadata));
   const [rows] = await mysql.query<RowDataPacket[]>({ sql: built.sql, timeout: mysql.queryTimeoutMs }, [...built.values]);
-  if (!Array.isArray(rows) || rows.length > input.limit) throw new DmlMetadataError('The DML preview result was invalid.');
+  if (!Array.isArray(rows) || rows.length > input.limit + 1) throw new DmlMetadataError('The DML preview result was invalid.');
   const response: PreviewResult = {
     operation,
     target: { schema: input.target.schema, table: input.target.table },
-    matchedRows: rows.length,
+    matchedRows: Math.min(rows.length, input.limit),
+    hasMoreMatches: rows.length > input.limit,
+    countIsExact: rows.length <= input.limit,
     requestedLimit: input.limit,
   };
   return { content: [{ type: 'text' as const, text: JSON.stringify(response) }], structuredContent: response };

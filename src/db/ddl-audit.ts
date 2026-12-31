@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
+import { AddCheckConstraintInputError, normalizeCheck, type CheckOperation } from '../tools/add-check-constraint-input.js';
 import {
   AlterTableAddColumnInputValidationError,
   normalizeAlterTableAddColumnInput,
@@ -42,6 +43,7 @@ import { DropViewInputValidationError, normalizeDropViewInput, type DropViewInpu
 import { RenameTableInputValidationError, normalizeRenameTableInput, type RenameTableInput } from '../tools/rename-table-input.js';
 import { TruncateTableInputValidationError, normalizeTruncateTableInput, type TruncateTableInput } from '../tools/truncate-table-input.js';
 
+import { CheckMetadataError } from './check-metadata.js';
 import { classifyDdlDriverCode } from './ddl-error-codes.js';
 import {
   AlterTableModifyColumnMetadataError,
@@ -80,6 +82,7 @@ export type DdlAuditOperation =
   | 'drop_view'
   | 'alter_table_drop_foreign_key'
   | 'alter_table_drop_column'
+  | CheckOperation
   | 'alter_table_add_column'
   | 'alter_table_add_foreign_key'
   | 'alter_table_modify_column'
@@ -166,6 +169,7 @@ type NormalizedRequest = Readonly<{
     | DropViewInput
     | AlterTableDropForeignKeyInput
     | AlterTableDropColumnInput
+    | ReturnType<typeof normalizeCheck>
     | AlterTableAddColumnInput
     | AlterTableAddForeignKeyInput
     | AlterTableModifyColumnInput
@@ -223,6 +227,13 @@ function hasSafeCode(value: unknown, code: string): boolean {
   }
 }
 function normalizeRequest(request: unknown, expectedOperation?: DdlAuditOperation): NormalizedRequest {
+  if (expectedOperation === 'alter_table_add_check_constraint' || expectedOperation === 'alter_table_drop_check_constraint') {
+    try {
+      return { operation: expectedOperation, input: normalizeCheck(expectedOperation, request) };
+    } catch {
+      return INVALID_REQUEST;
+    }
+  }
   if (expectedOperation === 'create_schema') {
     try {
       return Object.freeze({ operation: 'create_schema', input: normalizeCreateSchemaInput(request) });
@@ -389,6 +400,8 @@ function normalizeRequest(request: unknown, expectedOperation?: DdlAuditOperatio
 }
 function canonicalRequest(request: NormalizedRequest): object {
   if (request.input === null) return { operation: 'invalid' };
+  if (request.operation === 'alter_table_add_check_constraint' || request.operation === 'alter_table_drop_check_constraint')
+    return { operation: request.operation, input: request.input };
   const input = request.input;
   const inputWithColumns = input as CreateTableInput | CreateIndexInput | CreateUniqueIndexInput | AlterTableAddForeignKeyInput;
   return {
@@ -471,6 +484,7 @@ export function toSafeDdlOutcome(error: unknown, submitted = false): SafeDdlOutc
   try {
     if (
       safeInstanceOf(error, CreateTableInputValidationError) ||
+      safeInstanceOf(error, AddCheckConstraintInputError) ||
       safeInstanceOf(error, CreateSchemaInputValidationError) ||
       safeInstanceOf(error, CreateViewInputValidationError) ||
       safeInstanceOf(error, CreateIndexInputValidationError) ||
@@ -490,6 +504,7 @@ export function toSafeDdlOutcome(error: unknown, submitted = false): SafeDdlOutc
       safeInstanceOf(error, DdlAuditInputError)
     )
       return OUTCOMES.invalid;
+    if (safeInstanceOf(error, CheckMetadataError)) return OUTCOMES.metadata;
     if (safeInstanceOf(error, CreateSchemaMetadataError)) {
       return (error as CreateSchemaMetadataError).code === 'MYSQL_DDL_SCHEMA_EXISTS' ? OUTCOMES.schemaExists : OUTCOMES.metadata;
     }
@@ -657,7 +672,9 @@ function baseEvent(
                         }
                       : normalized.operation === 'rename_table'
                         ? { schema: input.schema, table: (input as { table: string }).table, newTable: (input as RenameTableInput).newTable }
-                        : normalized.operation === 'alter_table_drop_foreign_key'
+                        : normalized.operation === 'alter_table_drop_foreign_key' ||
+                            normalized.operation === 'alter_table_add_check_constraint' ||
+                            normalized.operation === 'alter_table_drop_check_constraint'
                           ? {
                               schema: input.schema,
                               table: (input as { table: string }).table,
@@ -677,6 +694,8 @@ function baseEvent(
       input === null
         ? '[invalid]'
         : normalized.operation === 'create_schema' ||
+            normalized.operation === 'alter_table_add_check_constraint' ||
+            normalized.operation === 'alter_table_drop_check_constraint' ||
             normalized.operation === 'drop_table' ||
             normalized.operation === 'drop_schema' ||
             normalized.operation === 'truncate_table'
@@ -685,31 +704,36 @@ function baseEvent(
     columnCount:
       input === null
         ? null
-        : normalized.operation === 'create_view'
-          ? (input as CreateViewInput).definition.columns.length
-          : normalized.operation === 'alter_table_add_column'
-            ? 1
-            : normalized.operation === 'alter_table_rename_column'
-              ? 1
-              : normalized.operation === 'alter_table_modify_column'
+        : normalized.operation === 'alter_table_add_check_constraint'
+          ? 1
+          : normalized.operation === 'alter_table_drop_check_constraint'
+            ? null
+            : normalized.operation === 'create_view'
+              ? (input as CreateViewInput).definition.columns.length
+              : normalized.operation === 'alter_table_add_column'
                 ? 1
-                : normalized.operation === 'alter_table_drop_column'
+                : normalized.operation === 'alter_table_rename_column'
                   ? 1
-                  : normalized.operation === 'rename_table'
-                    ? null
-                    : normalized.operation === 'drop_index'
-                      ? null
-                      : normalized.operation === 'create_schema'
+                  : normalized.operation === 'alter_table_modify_column'
+                    ? 1
+                    : normalized.operation === 'alter_table_drop_column'
+                      ? 1
+                      : normalized.operation === 'rename_table'
                         ? null
-                        : normalized.operation === 'drop_view'
+                        : normalized.operation === 'drop_index'
                           ? null
-                          : normalized.operation === 'drop_table' ||
-                              normalized.operation === 'drop_schema' ||
-                              normalized.operation === 'truncate_table'
+                          : normalized.operation === 'create_schema'
                             ? null
-                            : normalized.operation === 'alter_table_drop_foreign_key'
+                            : normalized.operation === 'drop_view'
                               ? null
-                              : (input as CreateTableInput | CreateIndexInput | CreateUniqueIndexInput | AlterTableAddForeignKeyInput).columns.length,
+                              : normalized.operation === 'drop_table' ||
+                                  normalized.operation === 'drop_schema' ||
+                                  normalized.operation === 'truncate_table'
+                                ? null
+                                : normalized.operation === 'alter_table_drop_foreign_key'
+                                  ? null
+                                  : (input as CreateTableInput | CreateIndexInput | CreateUniqueIndexInput | AlterTableAddForeignKeyInput).columns
+                                      .length,
     primaryKeyColumnCount: input !== null && normalized.operation === 'create_table' ? (input as CreateTableInput).primaryKey.length : null,
     requestHash,
   };

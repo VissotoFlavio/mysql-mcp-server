@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.30.0 - 2026-12-30
+
+- [#315](https://github.com/VissotoFlavio/mysql-mcp-server/issues/315) adds structured primary-key upserts.
+- [#316](https://github.com/VissotoFlavio/mysql-mcp-server/issues/316) adds CHECK constraint inspection, creation and removal.
+- [#317](https://github.com/VissotoFlavio/mysql-mcp-server/issues/317) distinguishes exact from capped DML preview counts.
+- [#318](https://github.com/VissotoFlavio/mysql-mcp-server/issues/318) adds optional context-window approval scopes.
+- [#319](https://github.com/VissotoFlavio/mysql-mcp-server/issues/319) exposes remembered scopes through `get_approval_status`.
+- [#320](https://github.com/VissotoFlavio/mysql-mcp-server/issues/320) adds `revoke_approval` to clear consent and pending forms.
+
 ## 0.29.0 - 2026-12-30
 
 - [#304](https://github.com/VissotoFlavio/mysql-mcp-server/issues/304) adds literal name searches across seven object kinds.

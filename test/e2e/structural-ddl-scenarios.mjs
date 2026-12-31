@@ -110,6 +110,18 @@ export async function runStructuralDdlScenarios(harness) {
   );
   operationIds.push(base.operationId);
 
+  const targetCheck = { schema, table: tables.structuralBase };
+  const check = { ...targetCheck, constraint: 'mcp_e2e_record_min', reason: 'Verify integer bounds.' };
+  const addCheck = 'alter_table_add_check_constraint';
+  const dropCheck = 'alter_table_drop_check_constraint';
+  operationIds.push(
+    operation(await admin.callTool(addCheck, { ...check, predicate: { column: 'record_id', operator: 'gte', value: 0 } }), addCheck).operationId,
+  );
+  const checks = payload(await admin.callTool('inspect_check_constraints', targetCheck));
+  if (checks.items?.length !== 1 || checks.items[0].name !== check.constraint || checks.items[0].enforced !== true) throw fail();
+  operationIds.push(operation(await admin.callTool(dropCheck, check), dropCheck).operationId);
+  if (payload(await admin.callTool('inspect_check_constraints', targetCheck)).items?.length !== 0) throw fail();
+
   const index = operation(
     await admin.callTool('create_index', {
       schema,

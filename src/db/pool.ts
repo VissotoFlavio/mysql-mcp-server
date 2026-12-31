@@ -7,6 +7,7 @@ import {
   MigrationAdministrationExecutionError,
   MigrationAdministrationInputError,
 } from '../migration-administration.js';
+import { checkSql, normalizeCheck, type CheckOperation } from '../tools/add-check-constraint-input.js';
 import { normalizeAlterTableAddColumnInput, type AlterTableAddColumnInput } from '../tools/alter-table-add-column-input.js';
 import { normalizeAlterTableAddForeignKeyInput, type AlterTableAddForeignKeyInput } from '../tools/alter-table-add-foreign-key-input.js';
 import { normalizeAlterTableDropColumnInput, type AlterTableDropColumnInput } from '../tools/alter-table-drop-column-input.js';
@@ -33,6 +34,7 @@ import { normalizeTruncateTableInput, type TruncateTableInput } from '../tools/t
 
 import { executeApprovedSql } from './approved-sql.js';
 import { buildSetBinaryLogTrustStatement } from './binary-log-trust-builder.js';
+import { checkMetadata, CheckMetadataError } from './check-metadata.js';
 import type { DdlAuditAttempt, DdlAuditWriter } from './ddl-audit.js';
 import {
   buildAlterTableAddColumnStatement,
@@ -58,6 +60,8 @@ import type { DmlAuditAttempt, DmlAuditRequest, DmlAuditWriter } from './dml-aud
 import {
   buildDeleteStatement,
   buildInsertStatement,
+  buildUpsertStatement,
+  type UpsertDmlBuilderInput,
   buildUpdateStatement,
   MAX_DML_LIMIT,
   type DeleteDmlBuilderInput,
@@ -421,7 +425,7 @@ type NormalizedInsertResult = Readonly<{
   insertId: string | null;
 }>;
 
-function normalizeInsertResult(result: unknown): NormalizedInsertResult {
+function normalizeInsertResult(result: unknown, maximum = MAX_DML_ROWS): NormalizedInsertResult {
   try {
     if (typeof result !== 'object' || result === null || !Object.hasOwn(result, 'affectedRows') || !Object.hasOwn(result, 'warningStatus')) {
       throw new DmlResultError();
@@ -432,7 +436,7 @@ function normalizeInsertResult(result: unknown): NormalizedInsertResult {
       typeof affectedRows !== 'number' ||
       !Number.isSafeInteger(affectedRows) ||
       affectedRows < 0 ||
-      affectedRows > MAX_DML_ROWS ||
+      affectedRows > maximum ||
       typeof warningStatus !== 'number' ||
       !Number.isSafeInteger(warningStatus) ||
       warningStatus < 0
@@ -518,6 +522,8 @@ declare const dropTableStatementBrand: unique symbol;
 declare const dropSchemaStatementBrand: unique symbol;
 declare const truncateTableStatementBrand: unique symbol;
 declare const dropViewStatementBrand: unique symbol;
+declare const checkStatementBrand: unique symbol;
+type CheckStatement = { readonly [checkStatementBrand]: true };
 declare const alterTableDropForeignKeyStatementBrand: unique symbol;
 declare const alterTableDropColumnStatementBrand: unique symbol;
 declare const alterTableAddColumnStatementBrand: unique symbol;
@@ -610,6 +616,7 @@ export interface DmlConnectionLayer {
 export type DdlPreflight = (connection: ConnectionLayer) => Promise<void>;
 
 export interface DdlConnectionLayer {
+  executeCheckConstraint(operation: CheckOperation, input: ReturnType<typeof normalizeCheck>): Promise<readonly [CreateTableExecutionResult, string]>;
   executeCreateSchema(statement: CreateSchemaStatement): Promise<CreateTableExecutionResult>;
   executeCreateSchemaWithOperationId(statement: CreateSchemaStatement): Promise<readonly [CreateTableExecutionResult, string]>;
   executeCreateTable(statement: CreateTableStatement): Promise<CreateTableExecutionResult>;
@@ -699,6 +706,7 @@ interface DmlStatementData {
 
 const dmlStatementRegistry = new WeakMap<DmlStatement, DmlStatementData>();
 type DdlStatement =
+  | CheckStatement
   | CreateSchemaStatement
   | CreateTableStatement
   | CreateViewStatement
@@ -717,6 +725,7 @@ type DdlStatement =
   | AlterTableRenameColumnStatement
   | RenameTableStatement;
 type DdlStatementData =
+  | Readonly<{ operation: CheckOperation; sql: string; input: ReturnType<typeof normalizeCheck> }>
   | Readonly<{ operation: 'create_schema'; sql: string; input: CreateSchemaInput }>
   | Readonly<{ operation: 'create_table'; sql: string; input: CreateTableInput }>
   | Readonly<{ operation: 'create_view'; sql: string; input: CreateViewInput }>
@@ -1144,13 +1153,13 @@ function freezeAuditInput(value: unknown): unknown {
   return Object.freeze(value);
 }
 
-function assertDmlOperationInput(operation: 'insert' | 'update' | 'delete', input: unknown): void {
+function assertDmlOperationInput(operation: 'insert' | 'upsert' | 'update' | 'delete', input: unknown): void {
   try {
     if (typeof input !== 'object' || input === null || Array.isArray(input)) {
       throw new DmlPolicyError();
     }
 
-    if (operation === 'insert' && (!Object.hasOwn(input, 'rows') || Object.hasOwn(input, 'values'))) {
+    if ((operation === 'insert' || operation === 'upsert') && (!Object.hasOwn(input, 'rows') || Object.hasOwn(input, 'values'))) {
       throw new DmlPolicyError();
     }
 
@@ -1165,10 +1174,10 @@ function assertDmlOperationInput(operation: 'insert' | 'update' | 'delete', inpu
 
 /** Creates the only capability-bearing DML statement form, atomically bound to its validated builder input. */
 export function createAuditedDmlStatement(
-  operation: 'insert' | 'update' | 'delete',
-  input: InsertDmlBuilderInput | UpdateDmlBuilderInput | DeleteDmlBuilderInput,
+  operation: 'insert' | 'upsert' | 'update' | 'delete',
+  input: InsertDmlBuilderInput | UpsertDmlBuilderInput | UpdateDmlBuilderInput | DeleteDmlBuilderInput,
 ): DmlStatement {
-  if (operation !== 'insert' && operation !== 'update' && operation !== 'delete') throw new DmlPolicyError();
+  if (operation !== 'insert' && operation !== 'upsert' && operation !== 'update' && operation !== 'delete') throw new DmlPolicyError();
   assertDmlOperationInput(operation, input);
   let auditInput: InsertDmlBuilderInput | UpdateDmlBuilderInput | DeleteDmlBuilderInput;
   try {
@@ -1177,15 +1186,23 @@ export function createAuditedDmlStatement(
     throw new DmlPolicyError();
   }
   const built =
-    operation === 'insert'
-      ? buildInsertStatement(auditInput as InsertDmlBuilderInput)
-      : operation === 'update'
-        ? buildUpdateStatement(auditInput as UpdateDmlBuilderInput)
-        : buildDeleteStatement(auditInput as DeleteDmlBuilderInput);
+    operation === 'upsert'
+      ? buildUpsertStatement(auditInput as UpsertDmlBuilderInput)
+      : operation === 'insert'
+        ? buildInsertStatement(auditInput as InsertDmlBuilderInput)
+        : operation === 'update'
+          ? buildUpdateStatement(auditInput as UpdateDmlBuilderInput)
+          : buildDeleteStatement(auditInput as DeleteDmlBuilderInput);
   const auditRequest: DmlAuditRequest =
-    operation === 'insert'
+    operation === 'insert' || operation === 'upsert'
       ? Object.freeze({
-          operation: 'insert',
+          operation,
+          ...(operation === 'upsert'
+            ? {
+                primaryKey: (auditInput as UpsertDmlBuilderInput).conflictColumns,
+                assignmentColumns: (auditInput as UpsertDmlBuilderInput).updateColumns,
+              }
+            : {}),
           target: Object.freeze({
             schema: (auditInput as InsertDmlBuilderInput).target.schema,
             table: (auditInput as InsertDmlBuilderInput).target.table,
@@ -1318,8 +1335,11 @@ export function createConnectionLayer({
       const [result, fields] = await pool.execute<T>({ sql, timeout: config.queryTimeoutMs }, values);
       let normalizedResult = result;
       let affectedCount: number | undefined;
-      if (statementData.auditRequest.operation === 'insert') {
-        const normalizedInsertResult = normalizeInsertResult(result);
+      if (statementData.auditRequest.operation === 'insert' || statementData.auditRequest.operation === 'upsert') {
+        const normalizedInsertResult = normalizeInsertResult(
+          result,
+          statementData.auditRequest.operation === 'upsert' ? 2 * statementData.auditRequest.rowCount : MAX_DML_ROWS,
+        );
         normalizedResult = normalizedInsertResult as unknown as T;
         affectedCount = normalizedInsertResult.affectedRows;
       } else {
@@ -1385,7 +1405,9 @@ export function createConnectionLayer({
     let exclusiveConnection: PoolConnection | undefined;
     try {
       if (statementData === undefined || statementData.operation !== expected) throw new DdlPolicyError();
-      if (statementData.operation === 'create_schema') assertCreateSchemaSql(statementData.sql);
+      if (statementData.operation === 'alter_table_add_check_constraint' || statementData.operation === 'alter_table_drop_check_constraint') {
+        if (statementData.sql !== checkSql(statementData.operation, statementData.input)) throw new DdlPolicyError();
+      } else if (statementData.operation === 'create_schema') assertCreateSchemaSql(statementData.sql);
       else if (statementData.operation === 'create_table') assertCreateTableSql(statementData.sql);
       else if (statementData.operation === 'create_view') assertCreateViewSql(statementData.sql);
       else if (statementData.operation === 'create_index') assertCreateIndexSql(statementData.sql);
@@ -1403,7 +1425,10 @@ export function createConnectionLayer({
       else if (statementData.operation === 'alter_table_rename_column') assertAlterTableRenameColumnSql(statementData.sql);
       else assertRenameTableSql(statementData.sql);
       const requiresMetadataConnection =
-        expected === 'drop_schema' || ((expected === 'drop_table' || expected === 'truncate_table') && preflight !== undefined);
+        expected === 'drop_schema' ||
+        expected === 'alter_table_add_check_constraint' ||
+        expected === 'alter_table_drop_check_constraint' ||
+        ((expected === 'drop_table' || expected === 'truncate_table') && preflight !== undefined);
       let metadataLayer: ConnectionLayer | undefined;
       if (requiresMetadataConnection) {
         const candidatePool = pool as Pool & { getConnection?: () => Promise<PoolConnection> };
@@ -1413,7 +1438,9 @@ export function createConnectionLayer({
         } else {
           metadataLayer = metadataConnection(undefined);
         }
-        if (expected === 'drop_schema') {
+        if (statementData.operation === 'alter_table_add_check_constraint' || statementData.operation === 'alter_table_drop_check_constraint') {
+          await checkMetadata(metadataLayer, statementData.input, false);
+        } else if (expected === 'drop_schema') {
           const dropSchemaInput = (statementData as Extract<DdlStatementData, { operation: 'drop_schema' }>).input;
           await validateDropSchemaMetadata(metadataLayer, dropSchemaInput);
         } else if (preflight !== undefined) {
@@ -1423,8 +1450,19 @@ export function createConnectionLayer({
       audit.markSubmitted();
       submitted = true;
       const [result] = await (exclusiveConnection ?? pool).execute({ sql: statementData.sql, timeout: config.queryTimeoutMs });
-      const normalizedResult = normalizeCreateTableResult(result, expected === 'create_schema' ? 1 : expected === 'drop_schema' ? undefined : 0);
-      if (expected === 'drop_schema') {
+      const checkChange = expected === 'alter_table_add_check_constraint' || expected === 'alter_table_drop_check_constraint';
+      const normalizedResult = normalizeCreateTableResult(
+        result,
+        expected === 'create_schema' ? 1 : expected === 'drop_schema' || checkChange ? undefined : 0,
+      );
+      if (statementData.operation === 'alter_table_add_check_constraint' || statementData.operation === 'alter_table_drop_check_constraint') {
+        if (!metadataLayer) throw new DdlResultError();
+        try {
+          await checkMetadata(metadataLayer, statementData.input, true);
+        } catch {
+          throw new DdlResultError();
+        }
+      } else if (expected === 'drop_schema') {
         const dropSchemaInput = (statementData as Extract<DdlStatementData, { operation: 'drop_schema' }>).input;
         if (metadataLayer === undefined) throw new DdlResultError();
         await verifyDropSchemaMetadata(metadataLayer, dropSchemaInput.schema);
@@ -1441,6 +1479,7 @@ export function createConnectionLayer({
         safeInstanceOf(error, DdlResultError) ||
         safeInstanceOf(error, DdlPolicyError) ||
         safeInstanceOf(error, DdlDriverError) ||
+        safeInstanceOf(error, CheckMetadataError) ||
         (error instanceof Error && error.name === 'DropTableMetadataError') ||
         (error instanceof Error && error.name === 'DropSchemaMetadataError') ||
         (error instanceof Error && error.name === 'DropSchemaVerificationError') ||
@@ -1613,6 +1652,12 @@ export function createConnectionLayer({
   }
 
   const ddl: DdlConnectionLayer = Object.freeze({
+    async executeCheckConstraint(operation: CheckOperation, value: ReturnType<typeof normalizeCheck>) {
+      const input = normalizeCheck(operation, value);
+      const statement = Object.freeze({}) as CheckStatement;
+      ddlStatementRegistry.set(statement, Object.freeze({ operation, input, sql: checkSql(operation, input) }));
+      return executeDdlWithOperationId(statement, operation);
+    },
     async executeCreateSchema(statement: CreateSchemaStatement): Promise<CreateTableExecutionResult> {
       const [result] = await executeDdlWithOperationId(statement, 'create_schema');
       return result;

@@ -760,7 +760,10 @@ export function normalizeDmlInsertInput(value: unknown): DmlInsertInput {
   const payload = payloadSnapshot(value, 'input');
   assertExactProperties(payload.value, ['schema', 'table', 'rows', 'reason'], 'input');
 
-  const input = payload.value as Record<string, unknown>;
+  return insertSnapshot(payload.value);
+}
+
+function insertSnapshot(input: Record<string, unknown>): DmlInsertInput {
   const target = {
     schema: normalizeDmlIdentifier(input.schema, 'schema'),
     table: normalizeDmlIdentifier(input.table, 'table'),
@@ -770,6 +773,18 @@ export function normalizeDmlInsertInput(value: unknown): DmlInsertInput {
   const columns = Object.keys(rows[0] ?? {}).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
 
   return { target, rows, columns };
+}
+
+export function normalizeUpsertInput(value: unknown) {
+  precheckInsertRowsCardinality(value);
+  const { value: payload } = payloadSnapshot(value, 'input');
+  assertExactProperties(payload, ['schema', 'table', 'rows', 'reason', 'updateColumns'], 'input');
+  const { updateColumns, ...rest } = payload as Record<string, unknown>;
+  const insert = insertSnapshot(rest);
+  if (!Array.isArray(updateColumns) || !updateColumns.length || updateColumns.length > MAX_DML_COLUMNS) fail('invalid_payload', 'updateColumns');
+  const names = Array.from(updateColumns, (column) => normalizeDmlIdentifier(column));
+  if (new Set(names).size !== names.length || names.some((name) => !insert.columns.includes(name))) fail('invalid_payload', 'updateColumns');
+  return { ...insert, updateColumns: names };
 }
 
 export const normalizeDmlInput = normalizeDmlTarget;

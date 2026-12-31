@@ -17,7 +17,7 @@ import { DmlMetadataError } from './metadata.js';
 import { ConnectionError, DmlDriverError, QueryTimeoutError } from './pool.js';
 import { DmlPolicyError } from './sql-policy.js';
 
-export type DmlOperation = 'insert' | 'update' | 'delete';
+export type DmlOperation = 'insert' | 'upsert' | 'update' | 'delete';
 export type DmlAuditResult = 'succeeded' | 'rejected' | 'failed' | 'indeterminate';
 export type DmlAuditOperation = DmlOperation | 'invalid';
 type SafeScalarType = 'string' | 'number' | 'boolean' | 'null';
@@ -37,7 +37,9 @@ interface DmlAuditRequestBase {
   readonly rowCount?: number;
 }
 interface DmlAuditInsertRequest {
-  readonly operation: 'insert';
+  readonly operation: 'insert' | 'upsert';
+  readonly assignmentColumns?: readonly string[];
+  readonly primaryKey?: readonly string[];
   readonly target: Readonly<{ schema: string; table: string }>;
   readonly reason: string;
   readonly rowCount: number;
@@ -129,7 +131,7 @@ const INVALID_REQUEST: NormalizedRequest = Object.freeze({
   valueTypes: Object.freeze([]),
   invalid: true,
 });
-const OPERATION_SET = new Set<DmlOperation>(['insert', 'update', 'delete']);
+const OPERATION_SET = new Set<DmlOperation>(['insert', 'upsert', 'update', 'delete']);
 const SAFE_FILTER_OPERATORS = new Set(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'is_null', 'is_not_null']);
 function safeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -325,7 +327,7 @@ function normalizeRequest(request: unknown): NormalizedRequest {
     const schema = ownData(target, 'schema', true).value;
     const table = ownData(target, 'table', true).value;
     const columns = normalizeColumns(columnsField.value);
-    if (operation === 'insert') {
+    if (operation === 'insert' || operation === 'upsert') {
       if (
         (limitField.present && limitField.value !== null) ||
         filtersField.present ||
@@ -340,7 +342,7 @@ function normalizeRequest(request: unknown): NormalizedRequest {
       const parameterCount = valueTypes.length;
       if (parameterCount > MAX_DML_PARAMETERS || parameterCount !== rowCountField.value * columns.length) return INVALID_REQUEST;
       return Object.freeze({
-        operation: 'insert',
+        operation,
         target: Object.freeze({
           schema: normalizeDmlIdentifier(schema, 'identifier'),
           table: normalizeDmlIdentifier(table, 'identifier'),
@@ -350,8 +352,8 @@ function normalizeRequest(request: unknown): NormalizedRequest {
         rowCount: rowCountField.value,
         parameterCount,
         columns,
-        primaryKey: Object.freeze([]),
-        assignmentColumns: Object.freeze([]),
+        primaryKey: operation === 'upsert' ? normalizeColumnSequence(primaryKeyField.value) : Object.freeze([]),
+        assignmentColumns: operation === 'upsert' ? normalizeColumns(assignmentColumnsField.value) : Object.freeze([]),
         filters: Object.freeze([]),
         valueTypes,
         invalid: false,
@@ -501,7 +503,7 @@ function baseEvent(
     operationId,
     operation: normalized.operation,
     target: normalized.target,
-    reason: normalized.reason,
+    reason: normalized.operation === 'upsert' ? createHash('sha256').update(normalized.reason).digest('hex') : normalized.reason,
     requestedLimit: normalized.limit,
     rowCount: normalized.rowCount,
     columnCount: normalized.invalid ? null : normalized.columns.length,

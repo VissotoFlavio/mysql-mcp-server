@@ -85,6 +85,7 @@ function createApplication(
     primaryKeys?: readonly Record<string, unknown>[];
     execute?: (...args: unknown[]) => Promise<unknown>;
     dmlEnabled?: boolean;
+    preview?: (sql: string) => unknown[];
   }> = {},
 ) {
   const receivedMetadata = options.metadata ?? metadata;
@@ -95,6 +96,7 @@ function createApplication(
       createPool() {
         return {
           async query(queryOptions: { readonly sql: string }) {
+            if (queryOptions.sql.startsWith('SELECT 1 AS matched')) return [options.preview?.(queryOptions.sql) ?? [], []];
             if (queryOptions.sql.includes('FROM information_schema.KEY_COLUMN_USAGE')) return [receivedKeys, []];
             if (queryOptions.sql.includes('FROM information_schema.TABLES AS tables')) return [receivedMetadata, []];
             return [[], []];
@@ -282,6 +284,30 @@ test('distinguishes zero matches from zero changes and normalizes bigint driver 
   }
 });
 
+test('both previews distinguish exact and capped results with a single sentinel', async (t) => {
+  let matches = 1;
+  const client = await connect(
+    createApplication({
+      preview: (sql) => {
+        assert.match(sql, /LIMIT 2$/u);
+        return Array(matches).fill({ matched: 1 });
+      },
+    }),
+  );
+  t.after(() => client.close());
+  for (const name of ['preview_update_rows', 'preview_delete_rows']) {
+    const input = { ...args({ limit: 1 }) } as Record<string, unknown>;
+    if (name === 'preview_delete_rows') delete input.values;
+    for (matches = 1; matches <= 2; matches++) {
+      const response = await client.request('tools/call', { name, arguments: input });
+      const result = response.result?.structuredContent as Record<string, unknown>;
+      assert.equal(result.matchedRows, 1);
+      assert.equal(result.hasMoreMatches, matches === 2);
+      assert.equal(result.countIsExact, matches === 1);
+    }
+  }
+});
+
 test('previews bounded impact without values and leaves execution independent', async () => {
   let executions = 0;
   const secret = 'preview-must-not-leak';
@@ -296,7 +322,14 @@ test('previews bounded impact without values and leaves execution independent', 
     const request = args({ values: { name: secret }, limit: 1 });
     const preview = await client.request('tools/call', { name: 'preview_update_rows', arguments: request });
     const previewResult = preview.result?.structuredContent as Record<string, unknown>;
-    assert.deepEqual(previewResult, { operation: 'update', target: { schema: 'app', table: 'orders' }, matchedRows: 0, requestedLimit: 1 });
+    assert.deepEqual(previewResult, {
+      operation: 'update',
+      target: { schema: 'app', table: 'orders' },
+      matchedRows: 0,
+      requestedLimit: 1,
+      hasMoreMatches: false,
+      countIsExact: true,
+    });
     assert.doesNotMatch(JSON.stringify(preview), /preview-must-not-leak/);
     const accepted = await client.request('tools/call', { name: 'update_rows', arguments: request });
     assert.equal(accepted.result?.isError, undefined);
