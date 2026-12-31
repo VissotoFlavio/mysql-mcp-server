@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.30.0 - 2026-12-30
+
 - [#315](https://github.com/VissotoFlavio/mysql-mcp-server/issues/315) adds structured primary-key upserts.
 - [#316](https://github.com/VissotoFlavio/mysql-mcp-server/issues/316) adds CHECK constraint inspection, creation and removal.
 - [#317](https://github.com/VissotoFlavio/mysql-mcp-server/issues/317) distinguishes exact from capped DML preview counts.
